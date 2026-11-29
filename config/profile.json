@@ -1,0 +1,19 @@
+{
+  "creatorName": "Nova",
+  "handle": "@nova.creates",
+  "signature": "Best,\nNova\n@nova.creates",
+  "niche": "AI tools, tech, productivity and lifestyle content",
+  "rates": {
+    "ugc_video_30_60s": { "label": "30–60s UGC video", "min": 120, "max": 250, "currency": "USD" },
+    "instagram_story": { "label": "Instagram Story", "price": 70, "currency": "USD" }
+  },
+  "policies": {
+    "preferPaid": true,
+    "productOnly": "Politely counter with paid rates. Only accept product-only if the brand is a strong fit and explicitly cannot pay.",
+    "usageRights": "Paid usage/whitelisting rights and exclusivity are quoted separately.",
+    "turnaround": "Typical turnaround is 5–7 business days after product receipt and brief approval.",
+    "payment": "50% upfront for new brands, balance on delivery."
+  },
+  "catalogUrl": "",
+  "mediaKitUrl": ""
+}

@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Inbox Copilot</title>
+<meta name="description" content="AI triage for brand-deal inboxes: sorts every pitch, drafts a reply at your rates, and waits for your approval.">
+<meta name="theme-color" content="#0f0f10">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#f6f4ef;--card:#fff;--ink:#16161a;--muted:#6b6b73;--line:#e6e2d8;--accent:#1f6f4a;--accent-ink:#fff;--accent-soft:#e3f0e8;--warn:#a5480f;--warn-bg:#fbeee3;--chip:#efece4}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f0f10;--card:#18181b;--ink:#f2f1ec;--muted:#9a9aa3;--line:#2a2a2f;--accent:#3fb37f;--accent-ink:#0b1a12;--accent-soft:#16261d;--warn:#f0a36b;--warn-bg:#2a1a10;--chip:#232328}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:780px;margin:0 auto;padding:20px 16px 96px}
+  .banner{background:var(--accent-soft);color:var(--ink);border-radius:12px;padding:10px 14px;font-size:13px;margin-bottom:18px;display:flex;gap:8px;align-items:flex-start}
+  .banner b{font-weight:600}
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:6px;flex-wrap:wrap}
+  header button{white-space:nowrap}
+  h1{font:400 36px/1 "Instrument Serif",serif;margin:0;letter-spacing:-.01em}
+  .tagline{color:var(--muted);font-size:14px;margin:6px 0 2px}
+  .sub{color:var(--muted);font-size:12px;margin-bottom:6px}
+  button{font:inherit;border:0;border-radius:10px;padding:10px 14px;cursor:pointer;font-weight:600}
+  .primary{background:var(--accent);color:var(--accent-ink)}
+  .ghost{background:transparent;color:var(--muted);border:1px solid var(--line)}
+  button:disabled{opacity:.5;cursor:default}
+  .tabs{display:flex;gap:6px;margin:16px 0;overflow-x:auto;padding-bottom:2px}
+  .tab{background:var(--chip);color:var(--muted);font-weight:500;padding:7px 12px;border-radius:999px;white-space:nowrap}
+  .tab.on{background:var(--ink);color:var(--bg)}
+  .tab.try{background:transparent;border:1px solid var(--accent);color:var(--accent)}
+  .tab.try.on{background:var(--accent);color:var(--accent-ink)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+  .row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .brand{font-weight:600}
+  .from{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+  .chip{background:var(--chip);border-radius:6px;padding:2px 8px;font-size:12px;color:var(--muted)}
+  .chip.cat{color:var(--ink);font-weight:500}
+  .chip.high{background:var(--accent);color:var(--accent-ink)}
+  .flag{background:var(--warn-bg);color:var(--warn)}
+  .summary{margin:4px 0 10px}
+  details{margin:8px 0;color:var(--muted);font-size:13px}
+  details p{white-space:pre-wrap;margin:6px 0 0}
+  textarea,input{width:100%;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif}
+  textarea{min-height:190px;resize:vertical}
+  label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px;font-weight:500}
+  .actions{display:flex;gap:8px;margin-top:10px;justify-content:flex-end;flex-wrap:wrap}
+  .empty{text-align:center;color:var(--muted);padding:48px 16px}
+  .connect{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:24px;text-align:center}
+  .connect a{display:inline-block;margin-top:10px;text-decoration:none}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100% - 32px)}
+  .toast.show{opacity:1}
+  .stat{color:var(--muted);font-size:12px;white-space:nowrap}
+  .hint{color:var(--muted);font-size:13px;margin:0 0 4px}
+  .samples{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}
+  .samples button{background:var(--chip);color:var(--muted);font-weight:500;font-size:12px;padding:5px 10px;border-radius:999px}
+  .resulthead{font-size:12px;color:var(--muted);margin:18px 0 8px;text-transform:uppercase;letter-spacing:.06em}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:32px}
+  footer a{color:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner" id="banner" hidden></div>
+  <header>
+    <div>
+      <h1>Inbox Copilot</h1>
+      <div class="tagline">Sorts every brand pitch, drafts a reply at your rates, and waits for your OK.</div>
+    </div>
+    <button id="scan" class="primary">Scan now</button>
+  </header>
+  <div class="sub" id="sub">Loading…</div>
+  <div id="connect"></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="list"></div>
+  <footer>Built by <a href="https://buziaiexperience.com" target="_blank" rel="noopener">Buzi AI Experience</a></footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const LABELS = { paid_ugc:'Paid UGC', product_only:'Product only', affiliate:'Affiliate', platform_signup:'Platform signup', rate_inquiry:'Rate inquiry', suspicious:'Suspicious', not_collab:'Not a collab' };
+const TABS = [['pending','To review'],['flagged','Flagged'],['approved','Drafted'],['sent','Sent'],['skipped','Skipped']];
+const SAMPLES = {
+  'Paid offer': { from:'Alex at Brightbean Coffee <alex@brightbean.example>', subject:'Paid collab for our cold brew launch', body:"Hi! We're launching a canned cold brew next month and love your morning-routine content. We have $300 for two short UGC videos we can run as ads for 30 days. Are you available in early January?" },
+  'Free product': { from:'Sam from Loopwear <sam@loopwear.example>', subject:'Gifted collab 🎁', body:"Hey! We'd love to gift you our new recycled hoodie in exchange for an Instagram post and a Story. Just send your size and address!" },
+  'Scam': { from:'Sponsorship Desk <payout@ig-brand-verify.example>', subject:'Claim your $5,000 partnership now', body:"You've been approved for a $5,000 deal. To release funds, log in with your Instagram password at our secure portal and pay a small $35 activation fee in USDT." }
+};
+let current = 'pending', status = {};
+const $ = (s) => document.querySelector(s);
+const esc = (s='') => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'),3200); }
+async function api(path, opts={}){
+  const r = await fetch(path, { headers:{'Content-Type':'application/json'}, ...opts });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+async function loadStatus(){
+  status = await api('/api/status');
+  const ls = status.lastScan;
+  if (status.mock) {
+    $('#banner').hidden = false;
+    $('#banner').innerHTML = `<span>🧪</span><span><b>Live demo</b> with a fictional creator (${esc(status.profile.handle)}) and a sample inbox — no real emails. ${status.liveTry ? 'The <b>Try it</b> tab runs the real AI on any email you paste.' : 'Paste your own email in the <b>Try it</b> tab.'}</span>`;
+  }
+  $('#sub').textContent = [
+    status.mock ? 'Demo inbox' : (status.connected ? `Connected: ${status.email}` : 'Gmail not connected'),
+    status.approveMode === 'send' ? 'Approve sends immediately' : 'Approve saves a Gmail draft',
+    ls ? `Last scan ${new Date(ls.finished||ls.started).toLocaleString([], {dateStyle:'short', timeStyle:'short'})}` : 'Never scanned'
+  ].join(' · ');
+  $('#connect').innerHTML = status.connected ? '' :
+    `<div class="connect"><div>Connect the inbox where brand emails arrive.</div><a class="primary" style="padding:10px 14px;border-radius:10px;font-weight:600;display:inline-block" href="/auth/google">Connect Gmail</a></div>`;
+  $('#scan').disabled = !status.connected;
+  $('#scan').textContent = status.mock ? 'Scan demo inbox' : 'Scan now';
+  const counts = { pending: status.counts.pending, flagged: status.counts.flagged };
+  $('#tabs').innerHTML = TABS.map(([k,l]) => `<button class="tab ${k===current?'on':''}" data-tab="${k}">${l}${counts[k]?` · ${counts[k]}`:''}</button>`).join('')
+    + `<button class="tab try ${current==='try'?'on':''}" data-tab="try">✦ Try it</button>`;
+}
+
+function card(i, opts = {}){
+  const t = i.triage || {};
+  const chips = [
+    `<span class="chip cat">${LABELS[t.category]||esc(t.category)}</span>`,
+    t.priority==='high' ? '<span class="chip high">High priority</span>' : '',
+    t.offeredBudget ? `<span class="chip">Offered: ${esc(t.offeredBudget)}</span>` : '',
+    t.quote ? `<span class="chip">Quote: ${esc(t.quote)}</span>` : '',
+    ...(t.flags||[]).map(f => `<span class="chip flag">${esc(f)}</span>`)
+  ].join('');
+  const editable = i.status === 'pending' && !opts.preview;
+  const draft = i.draft ?? t.reply;
+  return `<div class="card" data-id="${esc(i.id||'')}">
+    <div class="row"><div><div class="brand">${esc(t.brand || i.subject)}</div><div class="from">${esc(i.from)}</div></div>
+    ${i.receivedAt ? `<div class="stat">${new Date(i.receivedAt).toLocaleDateString([], {month:'short', day:'numeric'})}</div>` : ''}</div>
+    <div class="chips">${chips}</div>
+    <div class="summary">${esc(t.summary||'')}</div>
+    ${i.preview ? `<details><summary>Original: ${esc(i.subject)}</summary><p>${esc(i.preview)}</p></details>` : ''}
+    ${draft ? `<textarea ${editable?'':'readonly'}>${esc(draft)}</textarea>` : (t.category==='suspicious' ? '<div class="hint">No reply drafted — flagged for your attention.</div>' : '')}
+    ${editable ? `<div class="actions"><button class="ghost" data-act="skip">Skip</button><button class="primary" data-act="approve">${status.approveMode==='send'?'Send reply':'Save as Gmail draft'}</button></div>` : ''}
+  </div>`;
+}
+
+function renderTry(){
+  $('#list').innerHTML = `<div class="card">
+    <p class="hint">Paste any collaboration email — real or made up — and see how it gets sorted and answered${status.liveTry ? ' by the live AI' : ''}.</p>
+    <div class="samples"><span class="hint" style="align-self:center">Try a sample:</span> ${Object.keys(SAMPLES).map(k => `<button data-sample="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+    <label for="tfrom">From</label><input id="tfrom" placeholder="Jamie at Acme <jamie@acme.example>">
+    <label for="tsub">Subject</label><input id="tsub" placeholder="Paid partnership?">
+    <label for="tbody">Email</label><textarea id="tbody" style="min-height:150px" placeholder="Paste the email body here…"></textarea>
+    <div class="actions"><button class="primary" id="trybtn">Triage &amp; draft reply</button></div>
+  </div><div id="tryout"></div>`;
+}
+
+async function loadList(){
+  if (current === 'try') return renderTry();
+  const items = await api(`/api/items?status=${current}`);
+  const empty = { pending:'Inbox zero. Run a scan or wait for the daily check.', flagged:'No suspicious emails.', approved:'Nothing drafted yet.', sent:'Nothing sent yet.', skipped:'Nothing skipped.' };
+  $('#list').innerHTML = items.length ? items.map(i => card(i)).join('') : `<div class="empty">${empty[current]}</div>`;
+}
+const refresh = () => loadStatus().then(loadList).catch(e => toast(e.message));
+
+async function scan(){
+  const b = $('#scan'); b.disabled = true; b.textContent = 'Scanning…';
+  try {
+    const r = await api('/api/scan', { method:'POST' });
+    toast(r.skipped ? r.reason : `Found ${r.found}, queued ${r.queued}${r.ignored?`, ${r.ignored} filtered out`:''}${r.errors.length?` · ${r.errors.length} errors: ${r.errors[0].error.slice(0,120)}`:''}`);
+  } catch(err){ toast(err.message); }
+  if (current === 'try') current = 'pending';
+  refresh();
+}
+
+$('#tabs').addEventListener('click', e => { const k = e.target.dataset.tab; if(k){ current = k; refresh(); } });
+$('#scan').addEventListener('click', scan);
+$('#list').addEventListener('click', async e => {
+  const sample = e.target.dataset.sample;
+  if (sample) { const s = SAMPLES[sample]; $('#tfrom').value = s.from; $('#tsub').value = s.subject; $('#tbody').value = s.body; return; }
+  if (e.target.id === 'trybtn') {
+    const b = e.target; b.disabled = true; b.textContent = status.liveTry ? 'Thinking…' : 'Working…';
+    try {
+      const payload = { from: $('#tfrom').value, subject: $('#tsub').value, body: $('#tbody').value };
+      const r = await api('/api/try', { method:'POST', body: JSON.stringify(payload) });
+      $('#tryout').innerHTML = `<div class="resulthead">${r.live ? `Live AI result · ${(r.ms/1000).toFixed(1)}s` : 'Sample-rules result (add an API key for live AI)'}</div>`
+        + card({ from: payload.from || 'Unknown sender', subject: payload.subject, triage: r.triage, status: 'preview' }, { preview: true });
+      $('#tryout').scrollIntoView({ behavior:'smooth', block:'start' });
+    } catch(err){ toast(err.message); }
+    b.disabled = false; b.textContent = 'Triage & draft reply';
+    return;
+  }
+  const act = e.target.dataset.act; if(!act) return;
+  const el = e.target.closest('.card'); const id = el.dataset.id;
+  e.target.disabled = true;
+  try {
+    if(act==='approve'){
+      const draft = el.querySelector('textarea')?.value || '';
+      await api(`/api/items/${encodeURIComponent(id)}/approve`, { method:'POST', body: JSON.stringify({ draft }) });
+      toast(status.mock ? 'Approved (demo: in real use this lands in Gmail Drafts)' : status.approveMode==='send' ? 'Reply sent' : 'Draft saved in Gmail');
+    } else {
+      await api(`/api/items/${encodeURIComponent(id)}/skip`, { method:'POST' });
+      toast('Skipped');
+    }
+    refresh();
+  } catch(err){ toast(err.message); e.target.disabled = false; }
+});
+if(new URLSearchParams(location.search).get('connected')) { toast('Gmail connected'); history.replaceState({}, '', '/'); }
+// Demo visitors see a full queue immediately
+refresh().then(() => { if (status.mock && !status.lastScan) scan(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+# Public demo: fictional sample inbox + live "Try it" playground (rate limited).
+# Set ANTHROPIC_API_KEY in the Render dashboard to enable live AI; without it the
+# playground uses the built-in sample rules.
+services:
+  - type: web
+    name: inbox-copilot-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: MOCK
+        value: "1"
+      - key: TRY_LIVE
+        value: "1"
+      - key: TRY_PER_IP_HOUR
+        value: "10"
+      - key: TRY_PER_DAY
+        value: "200"
+      - key: ANTHROPIC_API_KEY
+        sync: false

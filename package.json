@@ -1,0 +1,24 @@
+{
+  "name": "inbox-copilot",
+  "version": "1.0.0",
+  "description": "AI inbox triage: sorts inbound emails, drafts replies from your rate card, and waits for your approval.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "scan": "node src/scan-once.js",
+    "dev": "MOCK=1 node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.60.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "googleapis": "^144.0.0",
+    "node-cron": "^3.0.3"
+  },
+  "license": "MIT"
+}
