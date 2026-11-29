@@ -2,6 +2,10 @@
 
 **An AI assistant for busy inboxes. It reads every inbound email, sorts it, drafts a reply using your own pricing and policies, and waits for you to approve.**
 
+### ▶ [Try the live demo](https://inbox-copilot-demo.onrender.com)
+
+Fictional inbox, real AI: open **✦ Try it** and paste any email. *(Free hosting: the first load after a quiet spell takes about a minute.)*
+
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/buziaiexperience-maker/Inbox-Copilot)
 
 Built first for a creator whose brand-deal inbox had months of unanswered pitches. The same pattern works for any small business that loses money to a slow inbox: client referrals, rental inquiries, quote requests, partnership pitches.
