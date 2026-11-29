@@ -15,6 +15,6 @@ services:
       - key: TRY_PER_IP_HOUR
         value: "10"
       - key: TRY_PER_DAY
-        value: "200"
+        value: "50"
       - key: ANTHROPIC_API_KEY
         sync: false

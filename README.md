@@ -86,7 +86,7 @@ Tip: point `GMAIL_QUERY` at the emails that matter, for example `newer_than:90d 
 
 ## Deploy
 
-**Render.** [`render.yaml`](render.yaml) deploys the public **demo** (sample data, live **Try it** with rate limits). To run a private production copy, create a second service with `MOCK=0`, a persistent disk at `/data`, your secrets, and `GOOGLE_REDIRECT_URI=https://<your-app>/oauth2callback`.
+**Render.** The *Deploy to Render* button at the top uses [`render.yaml`](render.yaml) to deploy the public **demo** (sample data, live **Try it** with rate limits). To run a private production copy, create a second service with `MOCK=0`, a persistent disk at `/data`, your secrets, and `GOOGLE_REDIRECT_URI=https://<your-app>/oauth2callback`.
 
 **Docker:**
 ```bash
