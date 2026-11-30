@@ -611,6 +611,11 @@ function renderLogin(msg = '') {
     e.preventDefault();
     try { await post('/api/auth/login', Object.fromEntries(new FormData(e.target))); boot(); } catch (err) { renderLogin(err.message); }
   };
+  fetch('/api/public/info').then((r) => r.json()).then((i) => {
+    if (!i.demoLogin) return;
+    $('#demohint').innerHTML = `Public demo with synthetic data. Sign in as <b>${esc(i.demoLogin.email)}</b> / <b>${esc(i.demoLogin.password)}</b> (pre-filled).`;
+    $('#lf [name=email]').value = i.demoLogin.email; $('#lf [name=password]').value = i.demoLogin.password;
+  }).catch(() => {});
 }
 async function boot() {
   try { state.me = await api('/api/me'); } catch { return renderLogin(); }

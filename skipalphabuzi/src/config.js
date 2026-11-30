@@ -30,7 +30,8 @@ export const config = {
   ingestApiKey: env.INGEST_API_KEY || '',
   tz: env.TZ || 'America/New_York',
   schedulerEnabled: bool(env.SCHEDULER, true),
-  websiteAudit: bool(env.WEBSITE_AUDIT, true)
+  // Off by default in demo mode: a public demo should not fetch arbitrary websites.
+  websiteAudit: bool(env.WEBSITE_AUDIT, !(bool(env.DEMO, false) || process.argv.includes('--demo')))
 };
 
 export const aiAvailable = () => Boolean(config.anthropicKey);

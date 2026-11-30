@@ -42,6 +42,7 @@ export function createApp() {
   });
 
   app.get('/healthz', (_q, r) => r.json({ ok: true }));
+  app.get('/api/public/info', (_q, r) => r.json({ demo: config.demo, demoLogin: config.demo && !config.adminPassword ? { email: config.adminEmail, password: 'demo' } : null }));
 
   // ---------- public: website widgets, landing pages, unsubscribe, webhooks ----------
   const publicLimit = rateLimiter({ windowMs: 60e3, max: 20 });

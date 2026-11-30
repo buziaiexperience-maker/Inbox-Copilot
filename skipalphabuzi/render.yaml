@@ -1,0 +1,18 @@
+# Public SkipAlphaBuzi demo on Render (synthetic, clearly labeled data; resets on each restart).
+# Root directory for this service: skipalphabuzi
+services:
+  - type: web
+    name: skipalphabuzi-demo
+    runtime: docker
+    plan: free
+    rootDir: skipalphabuzi
+    healthCheckPath: /healthz
+    envVars:
+      - key: DEMO
+        value: "1"
+      - key: WEBSITE_AUDIT
+        value: "0"
+      - key: SCHEDULER
+        value: "0"
+      - key: SESSION_SECRET
+        generateValue: true
