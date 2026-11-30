@@ -14,7 +14,7 @@ export const config = {
   port: Number(env.PORT || 4000),
   dataDir: env.DATA_DIR || path.join(ROOT, 'data'),
   // DEMO=1 seeds clearly labeled synthetic data and enables the synthetic provider.
-  demo: bool(env.DEMO, false),
+  demo: bool(env.DEMO, false) || process.argv.includes('--demo'),
   sessionSecret: env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
   // 32-byte key (hex or base64) for encrypting contact PII at rest.
   dataKey: env.DATA_ENCRYPTION_KEY || '',

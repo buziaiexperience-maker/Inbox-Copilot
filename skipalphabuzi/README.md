@@ -18,7 +18,7 @@ outreach for human approval, and learns from what actually converts.
 ```bash
 cd skipalphabuzi
 npm install
-DEMO=1 npm start            # http://localhost:4000 — admin@skipalphabuzi.local / demo
+npm run demo                # http://localhost:4000 — admin@skipalphabuzi.local / demo
 npm test                    # 18 tests: scoring gates, dedupe, compliance, RBAC, assistant, inbound
 ```
 
