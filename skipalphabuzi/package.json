@@ -1,0 +1,24 @@
+{
+  "name": "skipalphabuzi",
+  "version": "0.1.0",
+  "description": "SkipAlphaBuzi: AI-powered hyperlocal lead generation, sales intelligence and conversion platform.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning src/server.js",
+    "demo": "DEMO=1 node --no-warnings=ExperimentalWarning src/server.js",
+    "test": "node --no-warnings=ExperimentalWarning --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.60.0",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.3",
+    "leaflet": "^1.9.4",
+    "leaflet.heat": "^0.2.0",
+    "node-cron": "^3.0.3"
+  }
+}

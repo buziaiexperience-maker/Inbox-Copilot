@@ -1,0 +1,621 @@
+// SkipAlphaBuzi single-page app. No build step: plain ES modules + template strings.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString());
+const money = (n) => (n == null ? '—' : `$${Math.round(n).toLocaleString()}`);
+const pct = (n) => (n == null ? '—' : `${n}%`);
+const ago = (iso) => { if (!iso) return '—'; const d = (Date.now() - new Date(iso)) / 1000; if (d < 0) return `in ${Math.round(-d / 86400)}d`; return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m ago` : d < 86400 ? `${Math.round(d / 3600)}h ago` : `${Math.round(d / 86400)}d ago`; };
+const day = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+
+const ICON = {
+  dash: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
+  users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-7 7-7s7 3 7 7M17 11a4 4 0 1 0 0-8M22 21c0-3-2-6-5-7"/>',
+  kanban: '<rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="4" height="8" rx="1"/>',
+  map: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>'
+};
+const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
+
+const state = { me: null, meta: null, route: 'dashboard', filters: { demo: '' }, assistant: [], notifs: [] };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, body: opts.body && typeof opts.body !== 'string' ? JSON.stringify(opts.body) : opts.body });
+  if (r.status === 401 && !path.includes('/auth/')) { state.me = null; renderLogin(); throw new Error('Signed out'); }
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+const post = (p, body = {}) => api(p, { method: 'POST', body });
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), ms); }
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { if (e.message !== 'Signed out') toast(e.message, 4200); } };
+const can = (role) => ['viewer', 'rep', 'manager', 'admin'].indexOf(state.me?.role) >= ['viewer', 'rep', 'manager', 'admin'].indexOf(role);
+
+// ---------- tooltip ----------
+const tip = $('#tip');
+document.addEventListener('mousemove', (e) => {
+  const t = e.target.closest('[data-tip]');
+  if (!t) { tip.style.opacity = 0; return; }
+  tip.innerHTML = t.dataset.tip; tip.style.opacity = 1;
+  const x = Math.min(window.innerWidth - tip.offsetWidth - 8, e.clientX + 12);
+  tip.style.left = `${x}px`; tip.style.top = `${e.clientY + 14}px`;
+});
+
+// ---------- small components ----------
+const clsBadge = (c) => `<span class="badge cls-${c}">${({ hot: 'Hot', warm: 'Warm', cold: 'Cold', low: 'Low priority' })[c] || c}</span>`;
+const demoBadge = (d) => (d ? '<span class="badge demo" title="Synthetic demonstration data — not a real business">DEMO</span>' : '');
+const scoreRing = (s, c) => `<span class="score" style="--v:${s};--c:var(--${c})" aria-label="Score ${s}"><span>${s}</span></span>`;
+const basisBadge = (b) => `<span class="badge basis-${b}">${({ verified: 'Verified', estimate: 'Estimate', inference: 'AI inference', unknown: 'Unknown' })[b] || b}</span>`;
+const catBadge = (c) => `<span class="badge cat-${c}">${state.meta.signalCategories[c] || c}</span>`;
+const stageLabel = (k) => state.meta.stages.find((s) => s.key === k)?.label || k;
+const industryOpts = (sel = '') => `<option value="">All industries</option>${state.meta.industries.map((i) => `<option value="${i.key}" ${i.key === sel ? 'selected' : ''}>${esc(i.label)}</option>`).join('')}`;
+const radiusOpts = (sel = 25) => state.meta.radiusOptions.map((r) => `<option ${r == sel ? 'selected' : ''} value="${r}">${r} mi</option>`).join('');
+
+function hbars(rows, { label = 'label', value = 'value', fmtv = fmt, max, tipf } = {}) {
+  const m = max ?? Math.max(1, ...rows.map((r) => r[value] || 0));
+  return rows.map((r) => `<div class="hbar" data-tip="${esc(tipf ? tipf(r) : `${r[label]}: ${fmtv(r[value])}`)}"><div class="lbl" title="${esc(r[label])}">${esc(r[label])}</div><div class="track"><div class="fill" style="width:${((r[value] || 0) / m) * 100}%"></div></div><div class="val">${fmtv(r[value])}</div></div>`).join('') || '<div class="empty">No data yet</div>';
+}
+function columnChart(points, { h = 150, key = 'discovered' } = {}) {
+  const w = 600, pad = 22, max = Math.max(1, ...points.map((p) => p[key]));
+  const bw = (w - pad) / points.length;
+  const ticks = [0, Math.ceil(max / 2), max];
+  return `<div class="chart"><svg viewBox="0 0 ${w} ${h + 20}" role="img" aria-label="Leads discovered per day">
+    ${ticks.map((t) => { const y = h - (t / max) * (h - 10); return `<line class="gridline" x1="${pad}" x2="${w}" y1="${y}" y2="${y}"/><text x="0" y="${y + 4}">${t}</text>`; }).join('')}
+    ${points.map((p, i) => { const bh = (p[key] / max) * (h - 10); const x = pad + i * bw + 2; return `<g data-tip="${esc(day(p.date))}: <b>${p[key]}</b> discovered"><rect x="${x - 2}" y="0" width="${bw}" height="${h}" fill="transparent"/><rect class="bar" x="${x}" y="${h - bh}" width="${Math.max(2, bw - 4)}" height="${bh}" rx="${Math.min(4, bh / 2)}"/></g>`; }).join('')}
+    <text x="${pad}" y="${h + 16}">${day(points[0]?.date)}</text><text x="${w}" y="${h + 16}" text-anchor="end">Today</text></svg></div>`;
+}
+
+// ---------- shell ----------
+const ROUTES = [
+  ['dashboard', 'Dashboard', 'dash'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['map', 'Geo intelligence', 'map'],
+  ['outreach', 'Outreach', 'mail'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['settings', 'Settings', 'gear']
+];
+function renderShell() {
+  $('#app').innerHTML = `<div class="shell">
+    <aside class="side" id="side"><div class="brand"><div class="logo">S</div>SkipAlphaBuzi</div>
+      <nav class="nav">${ROUTES.map(([k, l, i]) => `<a href="#/${k}" data-r="${k}">${icon(i)}${l}</a>`).join('')}</nav>
+      <div class="foot">${state.meta.ai ? `AI: ${esc(state.meta.model)}` : 'AI: rules mode (no API key)'}<br>Signed in as ${esc(state.me.email)} · ${esc(state.me.role)}<br><a href="#" id="logout">Sign out</a></div></aside>
+    <div class="main"><div class="top">
+      <button class="icon-btn burger" id="burger" aria-label="Menu">${icon('menu')}</button>
+      <div class="search">${icon('search')}<input type="text" id="gsearch" placeholder="Search prospects, ZIPs, industries…" aria-label="Search prospects"></div>
+      ${state.meta.demo ? '<span class="badge demo">DEMO WORKSPACE</span>' : ''}
+      <div class="right row"><div style="position:relative"><button class="icon-btn" id="bell" aria-label="Notifications">${icon('bell')}<span class="dot-count" id="ncount" hidden></span></button><div class="notif-pop" id="npop" hidden></div></div>
+      <button class="icon-btn" id="theme" aria-label="Toggle dark mode">${icon('moon')}</button></div></div>
+      <div class="page" id="page"></div></div></div>
+    <div class="scrim" id="scrim"></div><aside class="drawer" id="drawer" aria-label="Prospect intelligence"></aside>
+    <button class="fab" id="fab" aria-label="Open AI sales assistant">${icon('spark')}</button>
+    <section class="assistant" id="asst" aria-label="AI sales assistant"></section>`;
+  $('#logout').onclick = guard(async (e) => { e.preventDefault(); await post('/api/auth/logout'); location.hash = ''; location.reload(); });
+  $('#theme').onclick = () => { const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); const n = cur === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = n; try { localStorage.setItem('sab-theme', n); } catch {} if (state.route === 'map') route(); };
+  $('#burger').onclick = () => $('#side').classList.toggle('on');
+  $('#scrim').onclick = closeDrawer;
+  $('#fab').onclick = toggleAssistant;
+  $('#gsearch').onkeydown = (e) => { if (e.key === 'Enter') { state.prospectQuery = { q: e.target.value }; location.hash = '#/prospects'; route(); } };
+  $('#bell').onclick = guard(async () => { const p = $('#npop'); p.hidden = !p.hidden; if (!p.hidden) { await loadNotifs(); post('/api/notifications/read'); $('#ncount').hidden = true; } });
+  document.addEventListener('click', (e) => { if (!e.target.closest('#bell') && !e.target.closest('#npop')) $('#npop').hidden = true; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDrawer(); $('#asst').classList.remove('on'); } });
+  renderAssistant();
+  loadNotifs();
+}
+async function loadNotifs() {
+  const n = await api('/api/notifications');
+  const unread = n.filter((x) => !x.read).length;
+  $('#ncount').hidden = !unread; $('#ncount').textContent = unread;
+  $('#npop').innerHTML = n.length ? n.map((x) => `<div class="n ${x.read ? '' : 'unread'}" data-lead="${x.lead_id || ''}">${esc(x.title)}<div class="tiny muted">${ago(x.created_at)}${x.body ? ` · ${esc(x.body.slice(0, 90))}` : ''}</div></div>`).join('') : '<div class="empty">No notifications</div>';
+  $$('#npop .n[data-lead]').forEach((el) => el.dataset.lead && (el.onclick = () => openLead(el.dataset.lead)));
+}
+
+const VIEWS = {};
+async function route() {
+  const r = (location.hash.replace(/^#\/?/, '').split('?')[0] || 'dashboard');
+  state.route = VIEWS[r] ? r : 'dashboard';
+  $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.r === state.route));
+  $('#side').classList.remove('on');
+  const page = $('#page');
+  page.innerHTML = '<div class="skeleton"></div>';
+  try { await VIEWS[state.route](page); } catch (e) { if (e.message !== 'Signed out') page.innerHTML = `<div class="callout err">${esc(e.message)}</div>`; }
+}
+window.addEventListener('hashchange', route);
+
+const demoBanner = (show) => (show ? '<div class="demo-banner">◆ Includes demonstration data: businesses, signals and results marked DEMO are synthetic and are not real prospects or real performance.</div>' : '');
+const demoFilter = () => `<div class="seg" id="demoseg">${[['', 'All data'], ['exclude', 'Live only'], ['only', 'Demo only']].map(([v, l]) => `<button data-v="${v}" class="${state.filters.demo === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+function bindDemoSeg(rerender) { $$('#demoseg button').forEach((b) => (b.onclick = () => { state.filters.demo = b.dataset.v; rerender(); })); }
+
+// ---------- dashboard ----------
+VIEWS.dashboard = async (page) => {
+  const f = state.filters;
+  const qs = new URLSearchParams(Object.entries({ demo: f.demo, industry: f.industry || '', zip: f.zip || '', from: f.from || '' }).filter(([, v]) => v)).toString();
+  const [d, feed, ins] = await Promise.all([api(`/api/dashboard?${qs}`), api('/api/activity?limit=25'), api('/api/insights')]);
+  const k = d.kpis;
+  const kpi = (label, value, note = '', cls = '') => `<div class="card kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="note">${note}</div></div>`;
+  const classColors = { hot: 'var(--hot)', warm: 'var(--warm)', cold: 'var(--cold)', low: 'var(--low)' };
+  const totalCls = d.byClass.reduce((a, c) => a + c.count, 0) || 1;
+  page.innerHTML = `${demoBanner(d.includesDemo)}
+  <div class="page-head"><div><h1>Executive intelligence</h1><p>Discovery, qualification, outreach and revenue — computed live from your records.</p></div>
+    <div class="right row">${demoFilter()}
+      <select id="f-ind" aria-label="Industry filter">${industryOpts(f.industry)}</select>
+      <input type="text" id="f-zip" placeholder="ZIP" value="${esc(f.zip || '')}" size="6" aria-label="ZIP filter">
+      <select id="f-range" aria-label="Date range"><option value="">All time</option>${[7, 30, 90].map((n) => `<option value="${n}" ${f.range == n ? 'selected' : ''}>Last ${n} days</option>`).join('')}</select>
+      <a class="btn" href="/api/export/leads.csv">Export CSV</a></div></div>
+  <div class="kpis">
+    ${kpi('Total discovered leads', fmt(k.totalLeads), `${fmt(k.newToday)} new today`, 'hero')}
+    ${kpi('Qualified prospects', fmt(k.qualified), `${pct(k.totalLeads ? Math.round((k.qualified / k.totalLeads) * 1000) / 10 : null)} of discovered`)}
+    ${kpi('Hot / warm leads', `${fmt(k.hot)} / ${fmt(k.warm)}`, 'Requires intent or engagement evidence')}
+    ${kpi('Outreach response rate', pct(k.responseRate), `${fmt(k.outreachSent)} sent`)}
+    ${kpi('Appointment booking rate', pct(k.bookingRate), `${fmt(k.meetings)} meetings booked`)}
+    ${kpi('Win rate', pct(k.winRate), `${fmt(k.won)} won · ${fmt(k.lost)} lost`)}
+    ${kpi('Revenue generated', money(k.revenue), 'Closed-won value')}
+    ${kpi('Pipeline value', money(k.pipelineValue), `${money(k.weightedPipeline)} probability-weighted`)}
+    ${kpi('Cost per qualified lead', money(k.costPerQualifiedLead), k.totalCost == null ? 'Log costs to compute' : `${money(k.totalCost)} total cost`)}
+    ${kpi('Customer acquisition cost', money(k.cac), k.cac == null ? 'Needs costs + a win' : 'Total cost ÷ customers won')}
+    ${kpi('Avg. sales cycle', k.avgSalesCycleDays == null ? '—' : `${k.avgSalesCycleDays} days`, 'Discovery → closed won')}
+  </div>
+  <div class="bento" style="margin-top:14px">
+    <div class="card span-8"><header><h2>Leads discovered per day</h2><span class="sub">Last 30 days</span></header>${columnChart(d.trend)}</div>
+    <div class="card span-4"><header><h2>Lead classification</h2></header>
+      <div class="stackbar" role="img" aria-label="Lead class distribution">${d.byClass.filter((c) => c.count).map((c) => `<div style="width:${(c.count / totalCls) * 100}%;background:${classColors[c.key]}" data-tip="${clsBadge(c.key).replace(/"/g, "'")} ${c.count}"></div>`).join('')}</div>
+      <div class="legend">${d.byClass.map((c) => `<span><i style="background:${classColors[c.key]}"></i>${({ hot: 'Hot 80–100', warm: 'Warm 60–79', cold: 'Cold 30–59', low: 'Low 0–29' })[c.key]}: <b>${c.count}</b></span>`).join('')}</div>
+      <p class="tiny muted" style="margin-top:12px">Warm and hot require verified buying intent or engagement. Contact data or inferred needs alone cap a lead at 59.</p>
+      <h3 style="margin-top:14px">Insights</h3><ul class="tiny" style="padding-left:18px;margin:6px 0 0">${ins.insights.map((i) => `<li>${esc(i.text)}</li>`).join('')}</ul></div>
+    <div class="card span-6 funnel"><header><h2>Pipeline conversion funnel</h2><span class="sub">Leads that reached each stage</span></header>
+      ${hbars(d.funnel.map((s) => ({ ...s, rate: d.funnel[0].count ? Math.round((s.count / d.funnel[0].count) * 1000) / 10 : 0 })), { value: 'count', max: d.funnel[0]?.count, tipf: (r) => `${r.label}: ${r.count} (${r.rate}% of discovered)` })}</div>
+    <div class="card span-6"><header><h2>Industry performance</h2><span class="sub">Leads · win rate</span></header>
+      ${hbars(d.byIndustry.slice(0, 10), { value: 'leads', tipf: (r) => `${r.label}: ${r.leads} leads, ${r.qualified} qualified, ${r.won} won, win rate ${pct(r.winRate)}, revenue ${money(r.revenue)}` })}</div>
+    <div class="card span-4"><header><h2>Leads by ZIP code</h2></header>${hbars(d.byZip.slice(0, 10).map((z) => ({ ...z, label: z.key })), { value: 'leads', tipf: (r) => `ZIP ${r.key}: ${r.leads} leads · ${r.qualified} qualified · win rate ${pct(r.winRate)}` })}</div>
+    <div class="card span-4"><header><h2>Lead source effectiveness</h2></header><div class="tbl-wrap"><table><tr><th>Source</th><th class="n">Leads</th><th class="n">Qualified</th><th class="n">Won</th><th class="n">Win rate</th></tr>
+      ${d.bySource.map((s) => `<tr><td>${esc(s.key)}</td><td class="n">${s.leads}</td><td class="n">${s.qualified}</td><td class="n">${s.won}</td><td class="n">${pct(s.winRate)}</td></tr>`).join('')}</table></div></div>
+    <div class="card span-4"><header><h2>Real-time activity</h2></header><div class="feed">${feed.map((a) => `<div class="it ${a.type}"><span class="pip"></span><div><a href="#" data-lead="${a.lead_id}">${esc(a.business)}</a> ${a.is_demo ? demoBadge(1) : ''}<div class="tiny muted">${esc(a.detail || a.type)} · ${ago(a.at)}</div></div></div>`).join('') || '<div class="empty">No activity yet</div>'}</div></div>
+    <div class="card span-7"><header><h2>AI agent performance</h2></header><div class="tbl-wrap"><table><tr><th>Agent</th><th class="n">Runs</th><th class="n">Items</th><th class="n">Errors</th><th class="n">Avg time</th><th>Last run</th></tr>
+      ${d.agents.map((a) => `<tr><td>${esc(a.label)}</td><td class="n">${a.runs}</td><td class="n">${a.items}</td><td class="n">${a.errors ? `<span class="badge err">${a.errors}</span>` : 0}</td><td class="n">${a.avgMs == null ? '—' : `${a.avgMs} ms`}</td><td>${ago(a.lastRun)}</td></tr>`).join('')}</table></div></div>
+    <div class="card span-5"><header><h2>Stalled opportunities</h2><span class="sub">Idle past stage limit</span></header>${d.stalled.length ? `<table>${d.stalled.map((s) => `<tr class="click" data-lead="${s.id}"><td>${esc(s.name)} ${demoBadge(s.is_demo)}<div class="tiny muted">${esc(stageLabel(s.stage))}</div></td><td class="n">${s.idleDays}d idle</td><td class="n">${money(s.value)}</td></tr>`).join('')}</table>` : '<div class="empty">Nothing stalled 🎉</div>'}</div>
+  </div>`;
+  bindDemoSeg(() => VIEWS.dashboard(page));
+  $('#f-ind').onchange = (e) => { f.industry = e.target.value; VIEWS.dashboard(page); };
+  $('#f-zip').onchange = (e) => { f.zip = e.target.value.trim(); VIEWS.dashboard(page); };
+  $('#f-range').onchange = (e) => { f.range = e.target.value; f.from = e.target.value ? new Date(Date.now() - e.target.value * 864e5).toISOString() : ''; VIEWS.dashboard(page); };
+  bindLeadLinks(page);
+};
+function bindLeadLinks(root) { $$('[data-lead]', root).forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); openLead(el.dataset.lead); })); }
+
+// ---------- prospects ----------
+VIEWS.prospects = async (page) => {
+  const q = state.prospectQuery ||= {};
+  const params = new URLSearchParams(Object.entries({ ...q, demo: state.filters.demo }).filter(([, v]) => v !== '' && v != null)).toString();
+  const r = await api(`/api/leads?${params}`);
+  const needs = [['', 'Any signal'], ['outdated_website', 'Outdated / weak website'], ['ai_automation', 'May benefit from AI automation'], ['recently_opened', 'Recently opened']];
+  page.innerHTML = `${demoBanner(r.leads.some((l) => l.is_demo))}
+    <div class="page-head"><div><h1>Prospects</h1><p>${fmt(r.total)} matching ${r.center ? `within ${r.center.radius_mi} mi of ${esc(r.center.zip)}` : 'in your database'} · sorted by ${q.sort === 'distance' ? 'distance' : 'score'}</p></div><div class="right row">${demoFilter()}</div></div>
+    <div class="card" style="margin-bottom:14px"><form id="pf" class="form-grid">
+      <label class="f">Search<input type="text" name="q" value="${esc(q.q || '')}" placeholder="Name, city…"></label>
+      <label class="f">Industry<select name="industry">${industryOpts(q.industry)}</select></label>
+      <label class="f">ZIP code<input type="text" name="zip" value="${esc(q.zip || '')}" placeholder="e.g. 27610" inputmode="numeric"></label>
+      <label class="f">Radius<select name="radius">${radiusOpts(q.radius || 25)}</select></label>
+      <label class="f">Classification<select name="class"><option value="">All</option><option value="hot,warm" ${q.class === 'hot,warm' ? 'selected' : ''}>Hot + warm</option>${['hot', 'warm', 'cold', 'low'].map((c) => `<option ${q.class === c ? 'selected' : ''} value="${c}">${c}</option>`).join('')}</select></label>
+      <label class="f">Signal<select name="need">${needs.map(([v, l]) => `<option value="${v}" ${q.need === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Stage<select name="stage"><option value="">Any stage</option>${state.meta.stages.map((s) => `<option value="${s.key}" ${q.stage === s.key ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
+      <label class="f">Min score<input type="number" name="minScore" min="0" max="100" value="${esc(q.minScore || '')}"></label>
+      <label class="f">Sort<select name="sort"><option value="">Score</option><option value="distance" ${q.sort === 'distance' ? 'selected' : ''}>Distance</option></select></label>
+      <div class="row" style="align-self:end"><button class="btn primary">Apply</button><button type="button" class="btn ghost" id="pclear">Clear</button>${can('rep') ? '<button type="button" class="btn" id="pdisc" title="Search data providers for new businesses in this area">Discover new here</button>' : ''}</div></form></div>
+    <div class="card"><div class="tbl-wrap"><table><tr><th>Score</th><th>Business</th><th>Industry</th><th>Location</th><th>Top signals</th><th>Stage</th><th>Next best action</th></tr>
+      ${r.leads.map((l) => `<tr class="click" data-lead="${l.id}"><td>${scoreRing(l.score, l.class)}</td><td><b>${esc(l.name)}</b> ${demoBadge(l.is_demo)}<div>${clsBadge(l.class)}</div></td><td>${esc(l.industry)}</td>
+        <td>${esc(l.city || '')} ${esc(l.zip || '')}${l.distance_mi != null ? `<div class="tiny muted">${l.distance_mi} mi</div>` : ''}</td>
+        <td class="tiny">${l.signals.map((s) => `<div>${esc(s)}</div>`).join('') || '<span class="muted">—</span>'}</td><td class="tiny">${esc(stageLabel(l.stage))}</td><td class="tiny">${esc(l.next_action || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No prospects match. Try a wider radius or run discovery.</td></tr>'}</table></div></div>`;
+  $('#pf').onsubmit = (e) => { e.preventDefault(); state.prospectQuery = Object.fromEntries(new FormData(e.target)); VIEWS.prospects(page); };
+  $('#pclear').onclick = () => { state.prospectQuery = {}; VIEWS.prospects(page); };
+  const disc = $('#pdisc');
+  if (disc) disc.onclick = guard(async () => {
+    const fd = Object.fromEntries(new FormData($('#pf')));
+    if (!fd.zip) return toast('Enter a ZIP code to discover around');
+    disc.disabled = true; disc.textContent = 'Discovering…';
+    const res = await post('/api/discover', { zip: fd.zip, radius_mi: Number(fd.radius), industries: fd.industry ? [fd.industry] : [], target: 25 });
+    toast(`Checked ${res.found} listings: ${res.new} new, ${res.duplicates} already known${res.errors.length ? ` · ${res.errors.join('; ')}` : ''}`, 6000);
+    state.prospectQuery = { ...fd }; VIEWS.prospects(page);
+  });
+  bindDemoSeg(() => VIEWS.prospects(page));
+  bindLeadLinks(page);
+};
+
+// ---------- lead drawer ----------
+function closeDrawer() { $('#drawer').classList.remove('on'); $('#scrim').classList.remove('on'); }
+async function openLead(id) {
+  const dr = $('#drawer');
+  dr.innerHTML = '<div class="db"><div class="skeleton"></div></div>';
+  dr.classList.add('on'); $('#scrim').classList.add('on');
+  const d = await api(`/api/leads/${id}`).catch((e) => { toast(e.message); closeDrawer(); });
+  if (!d) return;
+  const { lead: l, business: b } = d;
+  const sb = l.score_breakdown || {};
+  const p = b.profile || {};
+  const pf = (k, label, render = (v) => esc(v)) => { const f = p[k]; if (!f) return ''; const v = Array.isArray(f.value) ? (f.value.length ? `<ul style="margin:0;padding-left:18px">${f.value.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '—') : f.value == null ? '<span class="muted">Not available from a reliable source</span>' : render(f.value); return `<dt>${label}</dt><dd>${v} ${basisBadge(f.basis)} <span class="tiny muted">${esc(f.source || '')}</span></dd>`; };
+  dr.innerHTML = `<div class="dh"><div class="row"><div class="grow"><div class="row"><h1>${esc(b.name)}</h1>${demoBadge(b.is_demo)}${clsBadge(l.class)}${l.suppressed ? '<span class="badge err">Opted out</span>' : ''}</div>
+      <div class="muted tiny" style="margin-top:4px">${esc(b.industryLabel)} · ${esc([b.address, b.city, b.state, b.zip].filter(Boolean).join(', '))}${l.distance_mi != null ? ` · ${l.distance_mi} mi from ${esc(l.ref_label || 'reference')}` : ''}</div></div>
+      ${scoreRing(l.score, l.class)}<button class="icon-btn" id="dclose" aria-label="Close">${icon('x')}</button></div>
+    <div class="row" style="margin-top:10px">
+      <select id="dstage" ${can('rep') ? '' : 'disabled'} aria-label="Pipeline stage">${state.meta.stages.map((s) => `<option value="${s.key}" ${s.key === l.stage ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
+      ${l.stage_locked ? '<span class="badge neutral" title="Manually placed; automation will not move it">Manual stage</span>' : ''}
+      <span class="tiny muted">Value</span><input type="number" id="dvalue" value="${l.value || 0}" style="width:100px" ${can('rep') ? '' : 'disabled'} aria-label="Opportunity value">
+      ${can('rep') ? `<button class="btn sm primary" id="ddraft" ${l.suppressed ? 'disabled' : ''}>Draft outreach</button><button class="btn sm" id="dmeet">Book meeting</button><button class="btn sm" id="denrich">Refresh</button>` : ''}</div></div>
+  <div class="db stack">
+    <div class="callout"><b>Recommended action:</b> ${esc(sb.recommendedAction?.text || l.next_action || '—')}</div>
+    ${sb.gate ? `<div class="callout warn">${esc(sb.gate)}</div>` : ''}
+    <section class="card"><header><h2>Why this prospect</h2><span class="sub">Score ${l.score}/100 · raw ${sb.rawScore ?? '—'}</span></header>
+      <div class="chips" style="margin-bottom:10px">${(sb.why || []).map((w) => `<span class="chip">${esc(w)}</span>`).join('')}</div>
+      ${(sb.factors || []).map((f) => `<div class="factor"><div>${esc(f.label)}</div><div class="track"><div class="fill" style="width:${f.value * 100}%"></div></div><div class="num tiny">${f.points}/${f.weight}</div><div class="why">${esc(f.reason)}</div></div>`).join('')}
+      <div class="tiny muted" style="margin-top:8px">Evidence: ${sb.evidence ? `${sb.evidence.verifiedIntent} verified intent · ${sb.evidence.engagement} engagement · ${sb.evidence.triggers} trigger events · ${sb.evidence.inferredNeeds} inferred needs` : '—'} · computed ${ago(sb.computedAt)}</div></section>
+    <section class="card"><header><h2>Buying signals</h2><span class="sub">${d.signals.length} with sources</span>${can('rep') ? '<button class="btn sm right" id="daddsig">Add signal</button>' : ''}</header>
+      <div id="sigform"></div>
+      ${d.signals.map((s) => `<div class="sig">${catBadge(s.category)}<div><b>${esc(s.title)}</b> <span class="tiny muted">· ${Math.round(s.confidence * 100)}% confidence · ${esc(s.verification)}</span><div class="tiny">${esc(s.detail || '')}</div></div>
+        <div class="src">Source: ${s.source_url ? `<a href="${esc(s.source_url)}" target="_blank" rel="noopener noreferrer">${esc(s.source)}</a>` : esc(s.source)} · observed ${day(s.observed_at)}${s.is_demo ? ' · synthetic' : ''}</div></div>`).join('') || '<div class="empty">No signals yet</div>'}</section>
+    <section class="card"><header><h2>Prospect profile</h2><span class="sub">Every field shows its basis</span></header><dl class="kv">
+      ${pf('description', 'Description')}${pf('industry', 'Industry')}
+      <dt>NAICS</dt><dd>${esc(b.naics || '—')}</dd>
+      <dt>Website</dt><dd>${b.website ? `<a href="${esc(b.website)}" target="_blank" rel="noopener noreferrer">${esc(b.domain || b.website)}</a>` : '—'} ${b.phone ? ` · ${esc(b.phone)}` : ''}</dd>
+      ${pf('employees', 'Company size')}${pf('revenue', 'Est. revenue')}${pf('yearsInBusiness', 'Years in business')}${pf('digitalPresence', 'Digital maturity')}
+      <dt>Technology</dt><dd class="tiny">${b.tech && Object.keys(b.tech).length ? Object.entries(b.tech).filter(([k]) => !['checked'].includes(k)).map(([k, v]) => `${esc(k)}: <b>${esc(String(v))}</b>`).join(' · ') : '—'}</dd>
+      ${pf('painPoints', 'Likely pain points')}${pf('recommendedServices', 'Recommended services')}${pf('outreachStrategy', 'Outreach strategy')}
+      <dt>Sources</dt><dd class="tiny">${b.sources.map(esc).join(', ')} · ${esc(b.verification)} · updated ${ago(b.last_enriched_at || b.updated_at)}${b.source_primary === 'osm' ? ' · © OpenStreetMap contributors' : ''}</dd></dl></section>
+    <section class="card"><header><h2>Contacts</h2><span class="sub">Business contacts from lawful sources only · encrypted at rest</span>${can('rep') ? '<button class="btn sm right" id="daddc">Add</button>' : ''}</header><div id="cform"></div>
+      ${d.contacts.map((c) => `<div class="sig"><span class="badge ${c.suppressed ? 'err' : c.is_role_account ? 'neutral' : 'ok'}">${c.suppressed ? 'Suppressed' : c.is_role_account ? 'Business inbox' : 'Decision-maker'}</span><div>${esc(c.name || '—')} ${c.title ? `· ${esc(c.title)}` : ''}<div class="tiny">${esc(c.email || '')} ${esc(c.phone || '')}</div></div><div class="src">Source: ${esc(c.source)} · ${esc(c.basis)}</div></div>`).join('') || `<div class="empty">No contacts${b.public_email ? ' (public business email will be used for outreach)' : ''}</div>`}</section>
+    <section class="card"><header><h2>Outreach</h2></header>${d.outreach.map(outreachCard).join('') || '<div class="empty">No outreach yet</div>'}</section>
+    <section class="card"><header><h2>Tasks</h2>${can('rep') ? '<button class="btn sm right" id="dtask">Add task</button>' : ''}</header>${d.tasks.map((t) => `<div class="row tiny" style="padding:4px 0">${t.done_at ? '✅' : '⬜'} ${esc(t.title)} <span class="muted">due ${day(t.due_at)}</span>${!t.done_at && can('rep') ? `<button class="btn sm ghost" data-done="${t.id}">Done</button>` : ''}</div>`).join('') || '<div class="empty">No tasks</div>'}</section>
+    <section class="card"><header><h2>Activity timeline</h2></header><div class="feed" style="max-height:none">${d.activities.map((a) => `<div class="it ${a.type}"><span class="pip"></span><div>${esc(a.detail || a.type)}<div class="tiny muted">${esc(a.actor || '')} · ${new Date(a.at).toLocaleString()}</div></div></div>`).join('')}</div></section>
+  </div>`;
+  $('#dclose').onclick = closeDrawer;
+  const reopen = () => openLead(id);
+  const st = $('#dstage');
+  st.onchange = guard(async () => {
+    const stage = st.value; let reason, value;
+    if (stage === 'lost') { reason = prompt('Why was this lost? (required — it trains the learning loop)'); if (!reason) { st.value = l.stage; return; } }
+    if (stage === 'won') { value = prompt('Deal value (USD)?', l.value || ''); }
+    await post(`/api/leads/${id}/stage`, { stage, reason, value: value ? Number(value) : undefined }); toast(`Moved to ${stageLabel(stage)}`); reopen(); refreshBehind();
+  });
+  const dv = $('#dvalue'); if (dv) dv.onchange = guard(async () => { await api(`/api/leads/${id}`, { method: 'PATCH', body: { value: Number(dv.value) } }); toast('Value saved'); });
+  const dd = $('#ddraft'); if (dd) dd.onclick = guard(async () => { dd.disabled = true; dd.textContent = 'Drafting…'; await post(`/api/leads/${id}/outreach`, {}); toast('Draft added to the approval queue'); reopen(); });
+  const dm = $('#dmeet'); if (dm) dm.onclick = guard(async () => { const at = prompt('Meeting date/time (YYYY-MM-DD HH:MM)', new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 16).replace('T', ' ')); if (!at) return; await post(`/api/leads/${id}/meeting`, { at: new Date(at.replace(' ', 'T')).toISOString() }); toast('Meeting booked'); reopen(); refreshBehind(); });
+  const de = $('#denrich'); if (de) de.onclick = guard(async () => { de.disabled = true; await post(`/api/leads/${id}/enrich`); toast('Re-enriched and re-scored'); reopen(); });
+  const dt = $('#dtask'); if (dt) dt.onclick = guard(async () => { const t = prompt('Task'); if (!t) return; await post(`/api/leads/${id}/tasks`, { title: t, due_at: new Date(Date.now() + 864e5).toISOString() }); reopen(); });
+  $$('[data-done]', dr).forEach((b) => (b.onclick = guard(async () => { await post(`/api/tasks/${b.dataset.done}/done`); reopen(); })));
+  const as = $('#daddsig'); if (as) as.onclick = () => {
+    $('#sigform').innerHTML = `<form class="form-grid" id="sf" style="margin-bottom:12px"><label class="f">Type<select name="type">${Object.entries(state.meta.signalTypes).map(([k, v]) => `<option value="${k}">${esc(v.label)} (${esc(state.meta.signalCategories[v.category])})</option>`).join('')}</select></label>
+      <label class="f">Title<input type="text" name="title" required></label><label class="f">Detail<input type="text" name="detail"></label><label class="f">Source (required)<input type="text" name="source" required placeholder="e.g. Indeed job post"></label><label class="f">Source URL<input type="text" name="sourceUrl"></label><label class="f">Observed<input type="datetime-local" name="observedAt"></label><div class="row" style="align-self:end"><button class="btn primary sm">Save signal</button></div></form>`;
+    $('#sf').onsubmit = guard(async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); if (f.observedAt) f.observedAt = new Date(f.observedAt).toISOString(); else delete f.observedAt; await post(`/api/leads/${id}/signals`, f); toast('Signal recorded; score updated'); reopen(); });
+  };
+  const ac = $('#daddc'); if (ac) ac.onclick = () => {
+    $('#cform').innerHTML = `<form class="form-grid" id="cf" style="margin-bottom:12px"><label class="f">Name<input type="text" name="name"></label><label class="f">Title<input type="text" name="title"></label><label class="f">Business email<input type="email" name="email"></label><label class="f">Phone<input type="text" name="phone"></label><label class="f">Source (required)<input type="text" name="source" required placeholder="e.g. company website team page"></label><div class="row" style="align-self:end"><button class="btn primary sm">Save contact</button></div></form>`;
+    $('#cf').onsubmit = guard(async (e) => { e.preventDefault(); await post(`/api/leads/${id}/contacts`, Object.fromEntries(new FormData(e.target))); toast('Contact saved'); reopen(); });
+  };
+  bindOutreachActions(dr, reopen);
+}
+function refreshBehind() { if (['pipeline', 'dashboard', 'outreach'].includes(state.route)) route(); }
+
+// ---------- outreach ----------
+function outreachCard(o) {
+  const c = o.compliance || {};
+  const editable = ['pending_approval', 'blocked'].includes(o.status) && can('rep');
+  return `<div class="card" style="margin-bottom:10px;box-shadow:none" data-o="${o.id}">
+    <div class="row"><b>${esc(o.business)}</b>${demoBadge(o.is_demo)}<span class="badge ${o.status === 'sent' ? 'ok' : o.status === 'blocked' || o.status === 'rejected' ? 'err' : 'neutral'}">${esc(o.status.replace('_', ' '))}</span>
+      <span class="tiny muted">Step ${o.step}${o.variant ? ` · variant ${esc(o.variant)}` : ''} · ${esc(o.generator || '')} · to ${esc(o.contact_name || '')} ${esc(o.to || 'no contact')}</span>
+      ${o.response ? `<span class="badge ${o.response === 'positive' ? 'ok' : o.response === 'negative' || o.response === 'unsubscribe' ? 'err' : 'neutral'}">reply: ${esc(o.response)}</span>` : ''}<a class="right tiny" href="#" data-lead="${o.lead_id}">Open prospect</a></div>
+    ${c.blockers?.length ? `<div class="callout err tiny" style="margin-top:8px"><b>Blocked:</b> ${c.blockers.map(esc).join(' ')}</div>` : ''}
+    ${c.warnings?.length ? `<div class="callout warn tiny" style="margin-top:8px">${c.warnings.map(esc).join(' ')}</div>` : ''}
+    ${editable ? `<input type="text" class="o-subj" value="${esc(o.subject)}" style="width:100%;margin-top:8px" aria-label="Subject"><textarea class="o-body" rows="9" style="margin-top:6px" aria-label="Body">${esc(o.body)}</textarea>`
+      : `<div style="margin-top:8px"><b>${esc(o.subject)}</b></div><div class="mail" style="margin-top:6px">${esc(o.body)}</div>`}
+    ${o.personalization?.length ? `<div class="chips" style="margin-top:6px">${o.personalization.map((p) => `<span class="chip">${esc(p)}</span>`).join('')}</div>` : ''}
+    ${o.response_text ? `<div class="mail tiny" style="margin-top:6px">↩ ${esc(o.response_text)}</div>` : ''}
+    <div class="row" style="margin-top:8px">
+      ${editable ? '<button class="btn sm" data-act="save">Save edits</button>' : ''}
+      ${o.status === 'pending_approval' && can('manager') ? '<button class="btn sm primary" data-act="approve">Approve & send</button>' : ''}
+      ${o.status === 'pending_approval' && !can('manager') ? '<span class="tiny muted">Waiting for a manager to approve</span>' : ''}
+      ${['pending_approval', 'blocked'].includes(o.status) && can('rep') ? '<button class="btn sm danger" data-act="reject">Reject</button>' : ''}
+      ${o.status === 'blocked' && can('rep') ? '<button class="btn sm" data-act="recheck">Re-check</button>' : ''}
+      ${o.status === 'approved' && can('rep') ? '<button class="btn sm primary" data-act="sent">Mark as sent</button><span class="tiny muted">Manual send mode: send from your mailbox, then mark sent.</span>' : ''}
+      ${o.status === 'sent' && !o.response && can('rep') ? '<button class="btn sm" data-act="reply">Log reply</button>' : ''}
+    </div></div>`;
+}
+function bindOutreachActions(root, after) {
+  $$('[data-o]', root).forEach((card) => {
+    const id = card.dataset.o;
+    $$('[data-act]', card).forEach((b) => (b.onclick = guard(async () => {
+      const act = b.dataset.act;
+      if (act === 'save') { await api(`/api/outreach/${id}`, { method: 'PATCH', body: { subject: $('.o-subj', card).value, body: $('.o-body', card).value } }); toast('Saved; compliance re-checked'); }
+      if (act === 'approve') { if (!confirm('Approve and send this message? It will be sent (or queued for manual send) only after this confirmation.')) return; const o = await post(`/api/outreach/${id}/approve`); toast(o.is_demo ? 'Approved — demo record, send simulated' : o.status === 'sent' ? 'Sent' : 'Approved — send it from your mailbox, then mark sent'); }
+      if (act === 'reject') { await post(`/api/outreach/${id}/reject`, { reason: prompt('Reason (optional)') || '' }); toast('Rejected'); }
+      if (act === 'recheck') { await post(`/api/outreach/${id}/recheck`); }
+      if (act === 'sent') { await post(`/api/outreach/${id}/sent`); toast('Marked as sent'); }
+      if (act === 'reply') { const t = prompt('Paste the reply text'); if (!t) return; const r = await post(`/api/outreach/${id}/response`, { text: t }); toast(`Reply classified: ${r.classification}`); }
+      after();
+    })));
+  });
+  bindLeadLinks(root);
+}
+VIEWS.outreach = async (page) => {
+  const tab = state.outreachTab ||= 'pending_approval';
+  const [rows, ab, sup, camps] = await Promise.all([api(`/api/outreach${tab === 'all' ? '' : `?status=${tab}`}`), api('/api/ab'), api('/api/suppression'), api('/api/campaigns')]);
+  const tabs = [['pending_approval', 'Needs approval'], ['blocked', 'Blocked'], ['approved', 'Approved — to send'], ['sent', 'Sent'], ['all', 'All']];
+  page.innerHTML = `<div class="page-head"><div><h1>Outreach & nurturing</h1><p>AI drafts personalized messages; humans approve. Suppression, frequency caps and CAN-SPAM checks run before anything is sent.</p></div>
+    ${can('rep') ? '<div class="right row"><button class="btn" id="runout">Draft for top qualified</button><button class="btn" id="runfu">Run follow-ups</button></div>' : ''}</div>
+    <div class="bento"><div class="span-8"><div class="seg" style="margin-bottom:12px">${tabs.map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div id="olist">${rows.map(outreachCard).join('') || '<div class="card empty">Nothing here</div>'}</div></div>
+    <div class="span-4 stack">
+      <div class="card"><header><h2>A/B tests</h2></header>${ab.map((c) => `<div style="margin-bottom:12px"><b>${esc(c.campaign)}</b><table><tr><th>Variant</th><th class="n">Sent</th><th class="n">Reply</th><th class="n">Meeting</th></tr>${c.variants.map((v) => `<tr><td>${esc(v.variant)}</td><td class="n">${v.sent}</td><td class="n">${Math.round(v.replyRate * 100)}%</td><td class="n">${Math.round(v.meetingRate * 100)}%</td></tr>`).join('')}</table><div class="tiny muted">${esc(c.verdict || '')}</div></div>`).join('') || '<div class="empty">No variant sends yet</div>'}</div>
+      <div class="card"><header><h2>Campaigns</h2></header>${camps.map((c) => `<div class="tiny" style="padding:4px 0"><b>${esc(c.name)}</b> ${demoBadge(c.is_demo)} · ${c.steps.length} steps · ${c.variants.length ? `A/B: ${c.variants.map((v) => esc(v.cta)).join(' / ')}` : 'no variants'}</div>`).join('') || '<div class="empty">No campaigns</div>'}
+        ${can('manager') ? `<details style="margin-top:8px"><summary class="tiny">New campaign</summary><form id="campf" class="stack" style="margin-top:8px"><input type="text" name="name" placeholder="Campaign name" required><input type="text" name="offer" placeholder="Offer"><input type="text" name="a" placeholder="Variant A call to action"><input type="text" name="b" placeholder="Variant B call to action"><button class="btn sm primary">Create</button></form></details>` : ''}</div>
+      <div class="card"><header><h2>Suppression list</h2><span class="sub">${sup.count} entries · stored as keyed hashes</span></header>
+        ${can('rep') ? '<form id="supf" class="row"><input type="email" name="email" placeholder="email@business.com" required class="grow"><button class="btn sm">Suppress</button></form>' : ''}
+        <div class="tiny" style="margin-top:8px">${sup.recent.slice(0, 8).map((s) => `<div>${esc(s.ref)}… · ${esc(s.reason)} · ${ago(s.created_at)}</div>`).join('')}</div>
+        ${can('manager') ? '<details style="margin-top:8px"><summary class="tiny">Erasure request (delete contact data)</summary><form id="forgetf" class="row" style="margin-top:6px"><input type="email" name="email" required class="grow"><button class="btn sm danger">Erase & suppress</button></form></details>' : ''}</div>
+    </div></div>`;
+  $$('[data-t]', page).forEach((b) => (b.onclick = () => { state.outreachTab = b.dataset.t; VIEWS.outreach(page); }));
+  bindOutreachActions(page, () => VIEWS.outreach(page));
+  const ro = $('#runout'); if (ro) ro.onclick = guard(async () => { ro.disabled = true; const r = await post('/api/agents/outreach/run', { limit: 5 }); toast(`${r.items} drafts added for approval`); state.outreachTab = 'pending_approval'; VIEWS.outreach(page); });
+  const rf = $('#runfu'); if (rf) rf.onclick = guard(async () => { const r = await post('/api/agents/follow_up/run'); toast(`${r.followUpsDrafted} follow-ups drafted · ${r.stalled} stalled deals flagged`); VIEWS.outreach(page); });
+  const sf = $('#supf'); if (sf) sf.onsubmit = guard(async (e) => { e.preventDefault(); await post('/api/suppression', Object.fromEntries(new FormData(sf))); toast('Suppressed'); VIEWS.outreach(page); });
+  const ff = $('#forgetf'); if (ff) ff.onsubmit = guard(async (e) => { e.preventDefault(); if (!confirm('Permanently delete stored contact data for this email and suppress it?')) return; const r = await post('/api/privacy/forget', Object.fromEntries(new FormData(ff))); toast(`Deleted ${r.deletedContacts} contact record(s)`); VIEWS.outreach(page); });
+  const cf = $('#campf'); if (cf) cf.onsubmit = guard(async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(cf)); await post('/api/campaigns', { name: f.name, offer: f.offer, variants: [f.a, f.b].filter(Boolean).map((cta) => ({ cta })) }); toast('Campaign created'); VIEWS.outreach(page); });
+};
+
+// ---------- pipeline ----------
+VIEWS.pipeline = async (page) => {
+  const d = await api(`/api/pipeline?demo=${state.filters.demo === 'exclude' ? 'exclude' : ''}`);
+  page.innerHTML = `${demoBanner(d.columns.some((c) => c.items.some((i) => i.is_demo)))}
+    <div class="page-head"><div><h1>Sales pipeline</h1><p>Drag cards between stages. Verified events move leads automatically; manual moves pin a lead until you clear it.</p></div>
+      <div class="right row"><div class="card kpi" style="padding:8px 14px"><div class="label">Open pipeline</div><div class="value" style="font-size:18px">${money(d.forecast.openValue)}</div></div>
+      <div class="card kpi" style="padding:8px 14px"><div class="label">Weighted forecast</div><div class="value" style="font-size:18px">${money(d.forecast.weightedValue)}</div></div>${demoFilter()}</div></div>
+    <div class="kanban">${d.columns.map((c) => `<div class="col" data-stage="${c.key}"><header><b class="tiny">${esc(c.label)}</b><span class="cnt">${c.count}</span><span class="val">${c.value ? money(c.value) : ''}</span></header>
+      <div class="cards">${c.items.map((i) => `<div class="kcard ${i.stalled ? 'stalled' : ''}" draggable="${can('rep')}" data-id="${i.id}" data-lead="${i.id}">
+        <div class="row"><div class="nm grow">${esc(i.name)}</div>${scoreRing(i.score, i.class)}</div>
+        <div class="row" style="margin:4px 0">${clsBadge(i.class)}${demoBadge(i.is_demo)}${i.stalled ? '<span class="badge" style="color:var(--warn)">⚠ Stalled</span>' : ''}${i.stage_locked ? '<span class="badge neutral">📌</span>' : ''}</div>
+        <div class="meta">${esc(i.industry)} · ${esc(i.city || i.zip || '')}${i.value ? ` · ${money(i.value)}` : ''}</div><div class="meta" style="margin-top:4px">${esc((i.next_action || '').slice(0, 90))}</div></div>`).join('')}
+        ${c.count > c.items.length ? `<div class="tiny muted" style="text-align:center">+${c.count - c.items.length} more · use Prospects filter</div>` : ''}</div></div>`).join('')}</div>`;
+  bindDemoSeg(() => VIEWS.pipeline(page));
+  let dragId = null;
+  $$('.kcard', page).forEach((k) => {
+    k.addEventListener('dragstart', (e) => { dragId = k.dataset.id; k.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+    k.addEventListener('dragend', () => k.classList.remove('dragging'));
+    k.addEventListener('click', () => openLead(k.dataset.id));
+  });
+  $$('.col', page).forEach((col) => {
+    col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('drop'); });
+    col.addEventListener('dragleave', () => col.classList.remove('drop'));
+    col.addEventListener('drop', guard(async (e) => {
+      e.preventDefault(); col.classList.remove('drop');
+      if (!dragId) return;
+      const stage = col.dataset.stage; let reason, value;
+      if (stage === 'lost') { reason = prompt('Why was this lost? (required)'); if (!reason) return; }
+      if (stage === 'won') { value = prompt('Deal value (USD)?'); }
+      await post(`/api/leads/${dragId}/stage`, { stage, reason, value: value ? Number(value) : undefined });
+      toast(`Moved to ${stageLabel(stage)}`); VIEWS.pipeline(page);
+    }));
+  });
+};
+
+// ---------- geo intelligence ----------
+VIEWS.map = async (page) => {
+  const f = state.filters;
+  const g = await api(`/api/geo?${new URLSearchParams(Object.entries({ demo: f.demo, industry: f.mapIndustry || '' }).filter(([, v]) => v))}`);
+  page.innerHTML = `${demoBanner(g.includesDemo)}
+    <div class="page-head"><div><h1>Geographic intelligence</h1><p>Lead density, opportunity clusters, territory performance and underserved ZIPs.</p></div>
+      <div class="right row"><select id="mind">${industryOpts(f.mapIndustry)}</select><div class="seg" id="mlayer"><button data-l="points" class="on">Leads</button><button data-l="heat">Density heatmap</button><button data-l="clusters">Opportunity clusters</button></div>${demoFilter()}</div></div>
+    <div class="bento"><div class="card span-8" style="padding:8px;align-self:start"><div id="map" role="application" aria-label="Lead map"></div>
+      <div class="map-legend" style="padding:8px 6px 2px">${['hot', 'warm', 'cold', 'low'].map((c) => `<span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--${c});margin-right:5px"></i>${c}</span>`).join('')}<span class="right">Map data © OpenStreetMap contributors</span></div></div>
+    <div class="span-4 stack">
+      <div class="card"><header><h2>Underserved markets</h2></header>${g.underserved.map((u) => `<div style="padding:6px 0;border-bottom:1px solid var(--border)"><div class="row"><b>ZIP ${esc(u.zip)}</b><span class="badge neutral right">opportunity ${u.opportunity}</span></div><div class="tiny muted">${esc(u.why)}</div></div>`).join('') || '<div class="empty">Need ≥5 businesses per ZIP</div>'}
+        <p class="tiny muted">Competitor counts: ${esc(g.competitorBasis)} Population density: ${g.populationData ? 'loaded' : 'not loaded — add Census ACS data (see docs) to weight by population.'}</p></div>
+      <div class="card"><header><h2>High-opportunity clusters</h2></header>${g.clusters.map((c, i) => `<div class="row tiny" style="padding:4px 0"><b>#${i + 1}</b> ${c.count} leads near ${esc(c.nearZip || `${c.lat.toFixed(3)}, ${c.lng.toFixed(3)}`)}<span class="right muted">Σ score ${c.weight}</span></div>`).join('') || '<div class="empty">No clusters yet</div>'}</div>
+    </div>
+    <div class="card span-6"><header><h2>Territory performance</h2></header><div class="tbl-wrap"><table><tr><th>Territory</th><th class="n">Leads</th><th class="n">Hot+warm</th><th class="n">Won</th><th class="n">Conv.</th><th class="n">Revenue</th></tr>
+      ${g.territories.map((t) => `<tr><td>${esc(t.name)}<div class="tiny muted">${esc(t.type)} · last run ${ago(t.last_run_at)}</div></td><td class="n">${t.leads}</td><td class="n">${t.warmHot || 0}</td><td class="n">${t.won || 0}</td><td class="n">${pct(t.conversionRate)}</td><td class="n">${money(t.revenue)}</td></tr>`).join('')}</table></div></div>
+    <div class="card span-6"><header><h2>ZIP code performance</h2></header><div class="tbl-wrap" style="max-height:340px"><table><tr><th>ZIP</th><th class="n">Businesses</th><th class="n">Avg score</th><th class="n">Qualified+</th><th class="n">Coverage</th><th class="n">Conv.</th><th class="n">Weak digital</th></tr>
+      ${g.zipStats.map((z) => `<tr><td>${esc(z.zip)}</td><td class="n">${z.businesses}</td><td class="n">${z.avgScore}</td><td class="n">${z.qualifiedPlus}</td><td class="n">${pct(z.coverage)}</td><td class="n">${pct(z.conversionRate)}</td><td class="n">${pct(z.lowDigitalShare)}</td></tr>`).join('')}</table></div></div></div>`;
+  bindDemoSeg(() => VIEWS.map(page));
+  $('#mind').onchange = (e) => { f.mapIndustry = e.target.value; VIEWS.map(page); };
+  if (!window.L) { $('#map').innerHTML = '<div class="empty">Map library failed to load.</div>'; return; }
+  const css = getComputedStyle(document.documentElement);
+  const color = (c) => css.getPropertyValue(`--${c}`).trim();
+  const map = L.map('map', { scrollWheelZoom: false });
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  const pts = g.points.filter((p) => p.lat != null);
+  const points = L.layerGroup(pts.map((p) => L.circleMarker([p.lat, p.lng], { radius: 5 + p.score / 25, color: color('surface'), weight: 1.5, fillColor: color(p.class), fillOpacity: 0.85 })
+    .bindTooltip(`<b>${esc(p.name)}</b>${p.is_demo ? ' (demo)' : ''}<br>${p.class} · ${p.score} · ${esc(stageLabel(p.stage))}`).on('click', () => openLead(p.id))));
+  const heat = L.heatLayer ? L.heatLayer(pts.map((p) => [p.lat, p.lng, 0.3 + p.score / 140]), { radius: 26, blur: 20, minOpacity: 0.25 }) : L.layerGroup();
+  const clusters = L.layerGroup(g.clusters.map((c, i) => L.circle([c.lat, c.lng], { radius: 1200 + c.count * 80, color: color('accent'), weight: 2, fillOpacity: 0.12 }).bindTooltip(`Cluster #${i + 1}: ${c.count} leads, Σ score ${c.weight}`)));
+  const terr = L.layerGroup(g.territories.filter((t) => t.center_lat && t.radius_mi).map((t) => L.circle([t.center_lat, t.center_lng], { radius: t.radius_mi * 1609, color: color('text-3'), weight: 1, dashArray: '4 4', fill: false }).bindTooltip(t.name)));
+  terr.addTo(map); points.addTo(map);
+  const layers = { points, heat, clusters };
+  $$('#mlayer button').forEach((b) => (b.onclick = () => { $$('#mlayer button').forEach((x) => x.classList.toggle('on', x === b)); Object.values(layers).forEach((l) => map.removeLayer(l)); layers[b.dataset.l].addTo(map); if (b.dataset.l !== 'points') points.addTo(map).eachLayer((m) => m.setStyle({ fillOpacity: 0.35 })); }));
+  if (pts.length) map.fitBounds(L.latLngBounds(pts.map((p) => [p.lat, p.lng])).pad(0.05)); else map.setView([35.78, -78.64], 10);
+};
+
+// ---------- territories & ICPs ----------
+VIEWS.targeting = async (page) => {
+  const [ts, icps] = await Promise.all([api('/api/territories'), api('/api/icps')]);
+  const needTypes = Object.entries(state.meta.signalTypes).filter(([, v]) => ['inferred_need', 'trigger_event'].includes(v.category));
+  page.innerHTML = `<div class="page-head"><div><h1>Territories & Ideal Customer Profiles</h1><p>Saved territories are searched automatically on the discovery schedule.</p></div></div>
+  <div class="bento">
+    <div class="card span-7"><header><h2>Territories</h2></header><div class="tbl-wrap"><table><tr><th>Name</th><th>Type</th><th>Area</th><th class="n">Daily target</th><th>Auto</th><th>Last run</th><th></th></tr>
+      ${ts.map((t) => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.type)}</td><td class="tiny">${t.type === 'radius' ? `${t.radius_mi} mi around ${esc(t.zips[0] || `${t.center_lat?.toFixed(3)}, ${t.center_lng?.toFixed(3)}`)}` : t.type === 'zip_list' ? esc(t.zips.join(', ')) : t.type === 'polygon' ? `${t.polygon?.length} points` : esc(t.city || t.county || t.state || '')}${t.industries.length ? `<br>${t.industries.length} industries` : ''}</td>
+        <td class="n">${t.daily_target}</td><td>${t.auto_discover ? 'Yes' : 'No'}</td><td>${ago(t.last_run_at)}</td><td class="row">${can('rep') ? `<button class="btn sm" data-run="${t.id}">Discover now</button>` : ''}${can('manager') ? `<button class="btn sm ghost danger" data-del="${t.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div>
+      ${can('manager') ? `<details style="margin-top:12px"><summary><b>New territory</b></summary><form id="tf" class="form-grid" style="margin-top:10px">
+        <label class="f">Name<input type="text" name="name" required></label>
+        <label class="f">Type<select name="type"><option value="radius">ZIP + radius</option><option value="zip_list">Multiple ZIPs</option><option value="city">City (ZIP + radius + city name)</option><option value="county">County</option><option value="state">State</option><option value="polygon">Custom polygon (district)</option></select></label>
+        <label class="f">Center ZIP<input type="text" name="zip" placeholder="27610"></label>
+        <label class="f">Radius<select name="radius_mi">${radiusOpts(15)}</select></label>
+        <label class="f">ZIP list (comma-separated)<input type="text" name="zips" placeholder="27511, 27513"></label>
+        <label class="f">City / county / state name<input type="text" name="place"></label>
+        <label class="f">Polygon [[lng,lat],…]<input type="text" name="polygon" placeholder="[[-78.66,35.76],…]"></label>
+        <label class="f">Daily target<input type="number" name="daily_target" value="25" min="1" max="500"></label>
+        <label class="f">Industries<select name="industries" multiple size="4">${state.meta.industries.map((i) => `<option value="${i.key}">${esc(i.label)}</option>`).join('')}</select></label>
+        <div class="row" style="align-self:end"><button class="btn primary">Save territory</button></div></form></details>` : ''}</div>
+    <div class="card span-5"><header><h2>Quick discovery</h2></header><p class="tiny muted">Searches the enabled providers (${state.meta.providers.filter((p) => p.enabled && p.configured).map((p) => esc(p.label)).join(', ') || 'none configured'}) without saving a territory.</p>
+      <form id="qd" class="form-grid"><label class="f">ZIP<input type="text" name="zip" required placeholder="27610"></label><label class="f">Radius<select name="radius_mi">${radiusOpts(25)}</select></label><label class="f">Industry<select name="industry">${industryOpts()}</select></label><label class="f">Target<input type="number" name="target" value="25" min="1" max="100"></label><div class="row" style="align-self:end"><button class="btn primary" ${can('rep') ? '' : 'disabled'}>Discover</button></div></form><div id="qdres" class="tiny" style="margin-top:8px"></div>
+      <h3 style="margin-top:16px">Data providers</h3>${state.meta.providers.map((p) => `<div class="row tiny" style="padding:3px 0"><span class="badge ${p.configured ? 'ok' : 'neutral'}">${p.configured ? 'ready' : 'not configured'}</span>${esc(p.label)}${p.enabled ? '' : ' <span class="muted">(disabled in settings)</span>'}</div>`).join('')}</div>
+    <div class="card span-12"><header><h2>Ideal Customer Profiles</h2><span class="sub">Industry is required; size, age, distance and needs add fit</span></header>
+      <div class="tbl-wrap"><table><tr><th>ICP</th><th>Industries</th><th>Size</th><th>Years</th><th>Max distance</th><th>Needs it solves</th><th class="n">Deal value</th><th></th></tr>
+      ${icps.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.product || '')}</div></td><td class="tiny">${i.industries.map((k) => esc(state.meta.industries.find((x) => x.key === k)?.label || k)).join(', ')}</td><td>${i.min_employees ?? 0}–${i.max_employees ?? '∞'}</td><td>${i.min_years ?? 0}–${i.max_years ?? '∞'}</td><td>${i.max_distance_mi ? `${i.max_distance_mi} mi` : '—'}</td><td class="tiny">${i.needs.map((n) => esc(state.meta.signalTypes[n]?.label || n)).join(', ')}</td><td class="n">${money(i.deal_value)}</td><td>${can('manager') ? `<button class="btn sm ghost danger" data-delicp="${i.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div>
+      ${can('manager') ? `<details style="margin-top:12px"><summary><b>New ICP</b></summary><form id="icpf" class="form-grid" style="margin-top:10px">
+        <label class="f">Name<input type="text" name="name" required></label><label class="f">Product / service<input type="text" name="product"></label>
+        <label class="f">Industries<select name="industries" multiple size="5" required>${state.meta.industries.map((i) => `<option value="${i.key}">${esc(i.label)}</option>`).join('')}</select></label>
+        <label class="f">Needs it solves<select name="needs" multiple size="5">${needTypes.map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select></label>
+        <label class="f">Min employees<input type="number" name="min_employees"></label><label class="f">Max employees<input type="number" name="max_employees"></label>
+        <label class="f">Min years in business<input type="number" name="min_years"></label><label class="f">Max years in business<input type="number" name="max_years"></label>
+        <label class="f">Max distance (mi)<select name="max_distance_mi"><option value="">Any</option>${radiusOpts(25)}</select></label><label class="f">Typical deal value ($)<input type="number" name="deal_value"></label>
+        <div class="row" style="align-self:end"><button class="btn primary">Save ICP</button></div></form></details>` : ''}</div>
+  </div>`;
+  $$('[data-run]', page).forEach((b) => (b.onclick = guard(async () => { b.disabled = true; b.textContent = 'Running…'; const r = await post(`/api/territories/${b.dataset.run}/discover`); const x = r.results?.[0] || {}; toast(x.error ? x.error : `Found ${x.found}, ${x.new} new (${x.qualifiedNew} above quality threshold), ${x.duplicates} duplicates merged${x.errors?.length ? ` · ${x.errors.join('; ')}` : ''}`, 7000); VIEWS.targeting(page); })));
+  $$('[data-del]', page).forEach((b) => (b.onclick = guard(async () => { if (!confirm('Delete this territory? Leads are kept.')) return; await api(`/api/territories/${b.dataset.del}`, { method: 'DELETE' }); VIEWS.targeting(page); })));
+  $$('[data-delicp]', page).forEach((b) => (b.onclick = guard(async () => { if (!confirm('Delete this ICP? Leads will be re-scored.')) return; await api(`/api/icps/${b.dataset.delicp}`, { method: 'DELETE' }); VIEWS.targeting(page); })));
+  const multi = (form, name) => $$(`[name=${name}] option:checked`, form).map((o) => o.value);
+  const tf = $('#tf'); if (tf) tf.onsubmit = guard(async (e) => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(tf));
+    const body = { name: f.name, type: f.type, zip: f.zip || undefined, radius_mi: ['radius', 'city', 'county', 'state'].includes(f.type) ? Number(f.radius_mi) : undefined, zips: f.zips ? f.zips.split(/[\s,]+/).filter(Boolean) : [], daily_target: Number(f.daily_target), industries: multi(tf, 'industries') };
+    if (f.type === 'polygon') body.polygon = JSON.parse(f.polygon || '[]');
+    if (['city', 'county', 'state'].includes(f.type)) body[f.type] = f.place;
+    await post('/api/territories', body); toast('Territory saved'); VIEWS.targeting(page);
+  });
+  const icpf = $('#icpf'); if (icpf) icpf.onsubmit = guard(async (e) => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(icpf)); const n = (v) => (v === '' || v == null ? null : Number(v));
+    await post('/api/icps', { name: f.name, product: f.product, industries: multi(icpf, 'industries'), needs: multi(icpf, 'needs'), min_employees: n(f.min_employees), max_employees: n(f.max_employees), min_years: n(f.min_years), max_years: n(f.max_years), max_distance_mi: n(f.max_distance_mi), deal_value: n(f.deal_value) });
+    toast('ICP saved; all leads re-scored'); VIEWS.targeting(page);
+  });
+  $('#qd').onsubmit = guard(async (e) => {
+    e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+    $('#qdres').textContent = 'Searching providers…';
+    const r = await post('/api/discover', { zip: f.zip, radius_mi: Number(f.radius_mi), industries: f.industry ? [f.industry] : [], target: Number(f.target) });
+    $('#qdres').innerHTML = `Checked <b>${r.found}</b> listings · <b>${r.new}</b> new (${r.qualifiedNew} above quality threshold, ${r.belowThreshold} below) · ${r.duplicates} duplicates merged · ${r.outside} outside area${r.errors.length ? `<div class="callout warn" style="margin-top:6px">${r.errors.map(esc).join('<br>')}</div>` : ''} <a href="#/prospects" id="seeit">See prospects →</a>`;
+    $('#seeit').onclick = () => { state.prospectQuery = { zip: f.zip, radius: f.radius_mi, industry: f.industry }; };
+  });
+};
+
+// ---------- agents ----------
+VIEWS.agents = async (page) => {
+  const d = await api('/api/agents');
+  page.innerHTML = `<div class="page-head"><div><h1>AI agents</h1><p>Specialized agents run on schedules and on demand. None of them can send a message — outreach always waits for human approval.</p></div></div>
+    <div class="bento"><div class="card span-12"><div class="tbl-wrap"><table><tr><th>Agent</th><th>Responsibility</th><th class="n">Runs</th><th class="n">Items</th><th class="n">Errors</th><th>Last run</th><th></th></tr>
+      ${d.agents.map((a) => `<tr><td><b>${esc(a.label)}</b></td><td class="tiny">${esc(a.does)}</td><td class="n">${a.runs}</td><td class="n">${a.items}</td><td class="n">${a.errors}</td><td>${ago(a.lastRun)}</td><td>${can('rep') ? `<button class="btn sm" data-agent="${a.key}">Run</button>` : ''}</td></tr>`).join('')}</table></div></div>
+    <div class="card span-12"><header><h2>Recent runs</h2></header><div class="tbl-wrap"><table><tr><th>When</th><th>Agent</th><th>Trigger</th><th class="n">Items</th><th class="n">Duration</th><th>Status</th></tr>
+      ${d.recent.map((r) => `<tr><td>${ago(r.started_at)}</td><td>${esc(r.agent)}</td><td class="tiny">${esc(r.trigger)}</td><td class="n">${r.items}</td><td class="n">${r.ms ?? '—'} ms</td><td><span class="badge ${r.status === 'ok' ? 'ok' : r.status === 'error' ? 'err' : 'neutral'}">${esc(r.status)}</span> <span class="tiny muted">${esc(r.error || '')}</span></td></tr>`).join('')}</table></div></div></div>`;
+  $$('[data-agent]', page).forEach((b) => (b.onclick = guard(async () => { b.disabled = true; b.textContent = 'Running…'; const r = await post(`/api/agents/${b.dataset.agent}/run`); toast(`${b.dataset.agent}: ${r.items} item(s)`); VIEWS.agents(page); })));
+};
+
+// ---------- settings ----------
+VIEWS.settings = async (page) => {
+  const [s, users, audit] = await Promise.all([api('/api/settings'), can('admin') ? api('/api/users') : [], can('admin') ? api('/api/audit') : []]);
+  const W = s.scoring.weights;
+  const field = (g, k, label, type = 'text', extra = '') => `<label class="f">${label}<input type="${type}" data-g="${g}" data-k="${k}" value="${esc(Array.isArray(s[g][k]) ? s[g][k].join(', ') : s[g][k] ?? '')}" ${extra} ${can('admin') ? '' : 'disabled'}></label>`;
+  const embed = `<div data-sab-form="consultation"></div>\n<div data-sab-chat></div>\n<script src="${location.origin}/embed.js" data-endpoint="${location.origin}"></script>`;
+  page.innerHTML = `<div class="page-head"><div><h1>Settings</h1><p>${can('admin') ? 'Changes apply immediately and are audit-logged.' : 'Read-only — only admins can change settings.'}</p></div></div>
+  <div class="bento">
+    <div class="card span-6"><header><h2>Company & compliance</h2></header><div class="form-grid">
+      ${field('company', 'name', 'Company name')}${field('company', 'senderName', 'Sender name')}${field('company', 'senderEmail', 'Sender email', 'email')}
+      ${field('company', 'physicalAddress', 'Physical postal address (CAN-SPAM)')}${field('company', 'offer', 'What you sell')}${field('company', 'hqZip', 'HQ ZIP (distance reference)')}${field('company', 'bookingUrl', 'Booking link')}${field('company', 'website', 'Website')}</div>
+      ${can('admin') ? '<button class="btn primary" data-save="company" style="margin-top:12px">Save</button>' : ''}</div>
+    <div class="card span-6"><header><h2>Automation</h2></header><div class="form-grid">
+      ${field('automation', 'dailyDiscoveryTarget', 'Daily discovery target', 'number')}${field('automation', 'weeklyDiscoveryTarget', 'Weekly discovery target', 'number')}${field('automation', 'minQualityScore', 'Minimum lead quality score', 'number')}
+      ${field('automation', 'refreshDays', 'Refresh records every (days)', 'number')}${field('automation', 'discoveryCron', 'Discovery schedule (cron)')}${field('automation', 'sequenceCron', 'Follow-up schedule (cron)')}${field('automation', 'stalledCron', 'Daily maintenance (cron)')}</div>
+      <div class="chips" style="margin-top:10px">${state.meta.providers.map((p) => `<label class="chip ${s.automation.providers.includes(p.name) ? 'on' : ''}"><input type="checkbox" data-prov="${p.name}" ${s.automation.providers.includes(p.name) ? 'checked' : ''} ${can('admin') ? '' : 'disabled'} hidden>${esc(p.label)}</label>`).join('')}</div>
+      ${can('admin') ? '<button class="btn primary" data-save="automation" style="margin-top:12px">Save</button>' : ''}</div>
+    <div class="card span-6"><header><h2>Outreach controls</h2></header><div class="form-grid">
+      <label class="f">Human approval required<select data-g="outreach" data-k="requireApproval" data-bool ${can('admin') ? '' : 'disabled'}><option value="true" ${s.outreach.requireApproval ? 'selected' : ''}>Yes</option><option value="false" ${s.outreach.requireApproval ? '' : 'selected'}>No (still compliance-checked)</option></select></label>
+      ${field('outreach', 'maxTouchesPer30Days', 'Max touches per lead / 30 days', 'number')}${field('outreach', 'minDaysBetweenTouches', 'Min days between touches', 'number')}${field('outreach', 'followUpIntervalsDays', 'Follow-up intervals (days)')}${field('outreach', 'dailySendCap', 'Daily send cap', 'number')}
+      <label class="f">Sending<select data-g="outreach" data-k="provider" ${can('admin') ? '' : 'disabled'}><option value="manual">Manual (copy & mark sent)</option><option value="resend" ${s.outreach.provider === 'resend' ? 'selected' : ''}>Resend API</option></select></label></div>
+      ${can('admin') ? '<button class="btn primary" data-save="outreach" style="margin-top:12px">Save</button>' : ''}</div>
+    <div class="card span-6"><header><h2>Scoring weights</h2><span class="sub" id="wsum">Total ${Object.values(W).reduce((a, b) => a + b, 0)} / 100</span></header>
+      ${Object.entries(W).map(([k, v]) => `<div class="factor"><div>${esc(k)}</div><input type="range" min="0" max="40" value="${v}" data-w="${k}" ${can('admin') ? '' : 'disabled'} aria-label="${esc(k)} weight"><div class="num tiny" id="wv-${k}">${v}</div></div>`).join('')}
+      <p class="tiny muted">Hot ≥ ${s.scoring.thresholds.hot}, warm ≥ ${s.scoring.thresholds.warm}, cold ≥ ${s.scoring.thresholds.cold}. Evidence gates always apply regardless of weights.</p>
+      ${can('admin') ? '<button class="btn primary" id="savew">Save & re-score all</button>' : ''}</div>
+    <div class="card span-6"><header><h2>Integrations</h2></header><table>${state.meta.integrations.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.use)}</div></td><td><span class="badge ${/connected|enabled|available/.test(i.status) ? 'ok' : 'neutral'}">${esc(i.status)}</span></td><td class="tiny muted">${esc(i.env)}</td></tr>`).join('')}</table></div>
+    <div class="card span-6"><header><h2>Website embed (B12 or any site)</h2></header><p class="tiny muted">Paste into a B12 "Custom code / HTML" block. Forms post to this server; leads are enriched and routed automatically. Landing pages: <a href="/l/healthcare/27610" target="_blank">/l/healthcare/27610</a></p><textarea rows="4" readonly>${esc(embed)}</textarea>
+      <h3 style="margin-top:12px">Import / export</h3><div class="row"><a class="btn sm" href="/api/export/leads.csv">Export leads CSV</a>${can('manager') ? '<label class="btn sm">Import CSV<input type="file" id="csvf" accept=".csv" hidden></label>' : ''}</div><p class="tiny muted">CSV columns: name, address, city, state, zip, phone, website, email, industry, naics, lat, lng. Only import data you're licensed to use.</p></div>
+    ${can('admin') ? `<div class="card span-6"><header><h2>Users & roles</h2></header><table>${users.map((u) => `<tr><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td class="tiny muted">${day(u.created_at)}</td></tr>`).join('')}</table>
+      <form id="uf" class="form-grid" style="margin-top:10px"><input type="email" name="email" placeholder="email" required><input type="text" name="name" placeholder="name"><select name="role"><option>rep</option><option>manager</option><option>viewer</option><option>admin</option></select><input type="password" name="password" placeholder="password (10+ chars)" required minlength="10"><button class="btn sm primary">Add user</button></form></div>
+    <div class="card span-6"><header><h2>Audit log</h2></header><div class="tbl-wrap" style="max-height:300px"><table>${audit.map((a) => `<tr><td class="tiny">${ago(a.at)}</td><td class="tiny">${esc(a.email || 'system')}</td><td class="tiny">${esc(a.action)}</td><td class="tiny muted">${esc(a.entity_id || '')}</td></tr>`).join('')}</table></div></div>` : ''}
+  </div>`;
+  const collect = (g) => {
+    const out = { ...s[g] };
+    $$(`[data-g="${g}"]`, page).forEach((el) => {
+      const k = el.dataset.k; let v = el.value;
+      if (el.dataset.bool !== undefined) v = v === 'true';
+      else if (el.type === 'number') v = Number(v);
+      else if (Array.isArray(s[g][k])) v = v.split(/[\s,]+/).filter(Boolean).map((x) => (isNaN(x) ? x : Number(x)));
+      out[k] = v;
+    });
+    if (g === 'automation') out.providers = $$('[data-prov]', page).filter((c) => c.checked).map((c) => c.dataset.prov);
+    return out;
+  };
+  $$('[data-prov]', page).forEach((c) => c.addEventListener('change', () => c.parentElement.classList.toggle('on', c.checked)));
+  $$('[data-save]', page).forEach((b) => (b.onclick = guard(async () => { await api(`/api/settings/${b.dataset.save}`, { method: 'PUT', body: collect(b.dataset.save) }); toast('Saved'); })));
+  $$('[data-w]', page).forEach((r) => (r.oninput = () => { $(`#wv-${r.dataset.w}`).textContent = r.value; $('#wsum').textContent = `Total ${$$('[data-w]', page).reduce((a, x) => a + Number(x.value), 0)} / 100`; }));
+  const sw = $('#savew'); if (sw) sw.onclick = guard(async () => { const weights = Object.fromEntries($$('[data-w]', page).map((r) => [r.dataset.w, Number(r.value)])); await api('/api/settings/scoring', { method: 'PUT', body: { weights } }); toast('Weights saved; all leads re-scored'); });
+  const uf = $('#uf'); if (uf) uf.onsubmit = guard(async (e) => { e.preventDefault(); await post('/api/users', Object.fromEntries(new FormData(uf))); toast('User added'); VIEWS.settings(page); });
+  const cf = $('#csvf'); if (cf) cf.onchange = guard(async () => { const text = await cf.files[0].text(); const r = await post('/api/import/leads', { csv: text, source: 'import' }); toast(`Imported: ${r.created} new, ${r.merged} merged, ${r.skipped} skipped`, 6000); });
+};
+
+// ---------- assistant ----------
+const SUGGEST = ['Find healthcare businesses within 25 miles of ZIP code 27610', 'Identify 50 construction companies with outdated websites', 'Show businesses that recently opened within my territory', 'Identify my highest-priority warm leads', 'Find businesses that may benefit from AI automation', 'Generate personalized outreach for qualified prospects', 'Show which industries have the highest conversion rates', 'Identify opportunities that require immediate follow-up', 'Recommend the next best action for each opportunity', 'Create a weekly sales performance report'];
+function renderAssistant() {
+  const a = $('#asst');
+  a.innerHTML = `<header><div class="logo" style="width:26px;height:26px;font-size:12px">✦</div><b>Sales assistant</b><span class="tiny muted">${state.meta.ai ? 'Claude' : 'rules mode'}</span><button class="icon-btn right" id="aclose" aria-label="Close assistant">${icon('x')}</button></header>
+    <div class="msgs" id="amsgs"><div class="msg bot">Ask me to find prospects, prioritize leads, draft outreach or report on performance. I'll ask before anything is sent.</div></div>
+    <div class="suggest" id="asug">${SUGGEST.slice(0, 5).map((s) => `<button class="chip">${esc(s)}</button>`).join('')}</div>
+    <form id="aform"><input type="text" id="ain" placeholder="e.g. Find dentists within 10 miles of 27606" aria-label="Ask the assistant" autocomplete="off"><button class="btn primary">Send</button></form>`;
+  $('#aclose').onclick = toggleAssistant;
+  $$('#asug .chip').forEach((c) => (c.onclick = () => askAssistant(c.textContent)));
+  $('#aform').onsubmit = (e) => { e.preventDefault(); const v = $('#ain').value.trim(); if (v) askAssistant(v); $('#ain').value = ''; };
+}
+function toggleAssistant() { $('#asst').classList.toggle('on'); if ($('#asst').classList.contains('on')) $('#ain').focus(); }
+function renderResult(r) {
+  if (r.type === 'leads') { const L = r.data.leads || []; return L.length ? `<table>${L.slice(0, 12).map((l) => `<tr class="click" data-lead="${l.id}"><td>${scoreRing(l.score, l.class)}</td><td><b>${esc(l.name)}</b> ${demoBadge(l.is_demo)}<div class="tiny muted">${esc(l.industry)} · ${esc(l.city || '')} ${l.distance_mi != null ? `· ${l.distance_mi} mi` : ''}</div></td></tr>`).join('')}</table>${L.length > 12 ? `<div class="tiny muted">+${L.length - 12} more in Prospects</div>` : ''}` : ''; }
+  if (r.type === 'outreach') return (r.data || []).map((o) => `<div class="tiny">✉ ${esc(o.name)} — ${esc(o.subject)} <span class="badge neutral">${esc(o.status || 'pending')}</span></div>`).join('') + (r.data?.length ? '<a href="#/outreach" class="tiny">Review in Outreach →</a>' : '');
+  if (r.type === 'confirm') return `<div class="callout warn tiny" style="margin-top:4px">${esc(r.data.summary)}?<div class="row" style="margin-top:6px"><button class="btn sm primary" data-confirm="${esc(r.data.id)}">Confirm</button><button class="btn sm" data-cancel>Cancel</button></div></div>`;
+  if (r.type === 'table') { const rows = r.data || []; if (!rows.length) return ''; const cols = Object.keys(rows[0]).filter((k) => !['id'].includes(k)); return `<div class="tbl-wrap"><table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows.slice(0, 15).map((x) => `<tr ${x.id ? `class="click" data-lead="${x.id}"` : ''}>${cols.map((c) => `<td>${esc(x[c] ?? '—')}</td>`).join('')}</tr>`).join('')}</table></div>`; }
+  if (r.type === 'followups') { const d = r.data; const sec = (t, a, f) => (a.length ? `<b class="tiny">${t}</b>${a.slice(0, 6).map((x) => `<div class="tiny click" data-lead="${x.id || x.lead_id}">• ${f(x)}</div>`).join('')}` : ''); return sec('Verified intent awaiting response', d.verifiedIntentAwaitingResponse, (x) => `${esc(x.name)}: ${esc(x.title)}`) + sec('Replies to follow up', d.repliesAwaitingFollowUp, (x) => `${esc(x.name)} (${esc(x.response)})`) + sec('Stalled', d.stalled, (x) => `${esc(x.name)} — ${x.idleDays}d in ${esc(x.stage)}`) + sec('Tasks due', d.tasksDue, (x) => esc(x.title)); }
+  if (r.type === 'report') { const d = r.data; return `<div class="tiny"><b>${esc(d.period)}</b>${d.includesDemo ? ' ' + demoBadge(1) : ''}<br>Discovered ${d.discovered} · qualified ${d.qualified} · hot/warm now ${d.hotWarmNow}<br>Outreach sent ${d.outreachSent} · response rate ${pct(d.responseRate)} · meetings ${d.meetings}<br>Won ${d.won} (${money(d.revenue)}) · pipeline ${money(d.pipelineValue)} (weighted ${money(d.weightedPipeline)}) · stalled ${d.stalled}<br>${d.insights.map((i) => `• ${esc(i)}`).join('<br>')}</div>`; }
+  return '';
+}
+async function askAssistant(text) {
+  const box = $('#amsgs');
+  box.insertAdjacentHTML('beforeend', `<div class="msg user">${esc(text)}</div><div class="msg bot" id="athink">Working…</div>`);
+  box.scrollTop = box.scrollHeight; $('#asug').hidden = true;
+  state.assistant.push({ role: 'user', content: text });
+  try {
+    const r = await post('/api/assistant', { text, history: state.assistant.slice(-6) });
+    state.assistant.push({ role: 'assistant', content: r.text });
+    $('#athink').outerHTML = `<div class="msg bot">${esc(r.text)}${r.results.map((x) => `<div class="res">${x.title && x.type !== 'confirm' ? `<b class="tiny">${esc(x.title)}</b>` : ''}${renderResult(x)}</div>`).join('')}</div>`;
+  } catch (e) { $('#athink').outerHTML = `<div class="msg bot">⚠ ${esc(e.message)}</div>`; }
+  const last = box.lastElementChild;
+  bindLeadLinks(last);
+  $$('[data-confirm]', last).forEach((b) => (b.onclick = guard(async () => { b.disabled = true; const r = await post(`/api/assistant/confirm/${b.dataset.confirm}`); b.closest('.callout').innerHTML = `Done. ${r.results ? r.results.map((x) => `#${x.id}: ${x.error || x.status}`).join(', ') : `${r.moved} moved`}`; refreshBehind(); })));
+  $$('[data-cancel]', last).forEach((b) => (b.onclick = () => { b.closest('.callout').textContent = 'Cancelled — nothing was sent.'; }));
+  box.scrollTop = box.scrollHeight;
+}
+
+// ---------- login & boot ----------
+function renderLogin(msg = '') {
+  $('#app').innerHTML = `<div class="login"><form class="card stack" id="lf"><div class="brand" style="padding:0"><div class="logo">S</div>SkipAlphaBuzi</div>
+    <p class="muted" style="margin:0">AI-powered hyperlocal lead generation & sales intelligence.</p>
+    ${msg ? `<div class="callout err">${esc(msg)}</div>` : ''}
+    <label class="f">Email<input type="email" name="email" required autocomplete="username"></label>
+    <label class="f">Password<input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn primary" style="justify-content:center">Sign in</button><p class="tiny muted" id="demohint"></p></form></div>`;
+  $('#lf').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await post('/api/auth/login', Object.fromEntries(new FormData(e.target))); boot(); } catch (err) { renderLogin(err.message); }
+  };
+}
+async function boot() {
+  try { state.me = await api('/api/me'); } catch { return renderLogin(); }
+  state.meta = await api('/api/meta');
+  renderShell();
+  route();
+}
+boot();
