@@ -174,6 +174,7 @@ export async function discover({ territory = null, area = null, industries = [],
       if (p.name === 'google_places' && recs.requests) insert('costs', { category: 'data_provider', amount: recs.requests * gplaces.COST_PER_REQUEST, note: `Google Places ×${recs.requests}` });
       stats.providers.push({ provider: p.name, results: recs.length });
       for (const rec of recs) {
+        await new Promise((r) => setImmediate(r)); // keep the server responsive during long runs
         stats.found++;
         if (!a.contains({ ...rec, zip: rec.zip || nearestKnownZip(rec)?.zip })) { stats.outside++; continue; }
         const r = ingestRecord(rec, { territory, center: a.center, refLabel: a.label });

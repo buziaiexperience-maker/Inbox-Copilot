@@ -65,6 +65,7 @@ export async function seedDemo() {
     unsubscribe: ['Please remove me from your list.']
   };
   for (const { id } of qualified.slice(0, 90)) {
+    await new Promise((r) => setImmediate(r));
     k++;
     const o = await draftOutreach(id, { campaignId: camp });
     if (o.status !== 'pending_approval') continue;
