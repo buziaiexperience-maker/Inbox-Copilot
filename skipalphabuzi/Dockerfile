@@ -3,6 +3,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY . .
+# Pre-build the labeled demo dataset so demo deployments start instantly.
+RUN DEMO=1 SCHEDULER=0 DATA_DIR=/app/demo-template node --no-warnings=ExperimentalWarning src/build-demo.js
 ENV NODE_ENV=production DATA_DIR=/data PORT=4000
 VOLUME /data
 EXPOSE 4000

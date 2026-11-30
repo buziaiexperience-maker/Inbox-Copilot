@@ -1,18 +1,31 @@
 import http from 'node:http';
-import { config } from './config.js';
-import { openDb } from './db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { config, ROOT } from './config.js';
+import { openDb, one, run } from './db.js';
 import { createApp } from './app.js';
 import { ensureAdmin, ensureDefaults, seedDemo } from './seed.js';
 import { startScheduler } from './scheduler.js';
 
+// Demo mode: start from the snapshot built at image-build time (see src/build-demo.js) when present.
+const DB_FILE = path.join(config.dataDir, 'skipalphabuzi.db');
+const TEMPLATE = process.env.DEMO_TEMPLATE_DIR || path.join(ROOT, 'demo-template');
+let fromSnapshot = false;
+if (config.demo && !fs.existsSync(DB_FILE) && fs.existsSync(path.join(TEMPLATE, 'skipalphabuzi.db'))) {
+  fs.mkdirSync(config.dataDir, { recursive: true });
+  for (const f of ['skipalphabuzi.db', '.data-key']) if (fs.existsSync(path.join(TEMPLATE, f))) fs.copyFileSync(path.join(TEMPLATE, f), path.join(config.dataDir, f));
+  fromSnapshot = true;
+}
+
 openDb();
+if (fromSnapshot) shiftDemoDates();
 const created = ensureAdmin();
 ensureDefaults();
 const app = createApp();
 
 // Open the port right away (hosts like Render wait for it), and serve a short
 // "starting up" page until demo seeding has finished.
-let ready = !config.demo;
+let ready = !config.demo || fromSnapshot;
 const LOADING = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="5"><title>Starting SkipAlphaBuzi</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;padding:16px;background:#f9f9f9;color:#191919;text-align:center}</style></head>
@@ -32,7 +45,7 @@ await new Promise((resolve) => server.listen(config.port, '0.0.0.0', resolve));
   if (created) console.log(`Created admin user ${created}`);
 }
 
-if (config.demo) {
+if (config.demo && !fromSnapshot) {
   console.log('DEMO mode: seeding synthetic, clearly labeled demo data (first run only)…');
   const t0 = Date.now();
   try {
@@ -43,3 +56,23 @@ if (config.demo) {
   ready = true;
 }
 startScheduler();
+
+/** Move every timestamp in the snapshot forward so "today", ages and trends match the current date. */
+function shiftDemoDates() {
+  const meta = one(`SELECT value FROM settings WHERE key = 'meta'`);
+  const seededAt = meta ? JSON.parse(meta.value).seededAt : null;
+  if (!seededAt) return;
+  const secs = Math.floor((Date.now() - new Date(seededAt).getTime()) / 1000);
+  if (secs <= 0) return;
+  const COLS = {
+    businesses: ['created_at', 'updated_at', 'last_enriched_at', 'cache_expires_at'], contacts: ['created_at'], signals: ['observed_at', 'created_at'],
+    leads: ['created_at', 'updated_at', 'stage_changed_at', 'closed_at', 'last_activity_at', 'next_action_due'], activities: ['at'],
+    tasks: ['due_at', 'done_at', 'created_at'], outreach: ['created_at', 'approved_at', 'sent_at', 'response_at'], costs: ['at'],
+    agent_runs: ['started_at'], notifications: ['created_at'], inbound_submissions: ['created_at'], territories: ['created_at', 'last_run_at'],
+    campaigns: ['created_at'], icps: ['created_at'], users: ['created_at'], audit_log: ['at']
+  };
+  for (const [table, cols] of Object.entries(COLS))
+    run(`UPDATE ${table} SET ${cols.map((c) => `${c} = CASE WHEN ${c} IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ${c}, '+${secs} seconds') END`).join(', ')}`);
+  run(`UPDATE settings SET value = ? WHERE key = 'meta'`, JSON.stringify({ seededAt: new Date().toISOString(), shiftedFrom: seededAt }));
+  console.log(`Loaded demo snapshot (dates moved forward ${Math.round(secs / 3600)}h)`);
+}
