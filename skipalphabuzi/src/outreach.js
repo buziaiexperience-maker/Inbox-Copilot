@@ -9,6 +9,7 @@ import { applyEvent, logActivity } from './pipeline.js';
 import { recordSignal } from './signals.js';
 import { rescoreLead } from './scoring.js';
 import { invalidateLearning } from './learning.js';
+import { markResponded } from './sla.js';
 
 const DAY = 86400e3;
 
@@ -179,7 +180,7 @@ export async function approveOutreach(id, user, fetchImpl = fetch) {
   return getOutreach(id);
 }
 
-async function sendViaResend(id, s, fetchImpl) {
+async function sendViaResend(id, s, fetchImpl, { countsAsResponse = true } = {}) {
   const o = one('SELECT * FROM outreach WHERE id = ?', id);
   const c = one('SELECT * FROM contacts WHERE id = ?', o.contact_id);
   const url = unsubscribeUrl(o.lead_id, o.contact_id);
@@ -189,15 +190,49 @@ async function sendViaResend(id, s, fetchImpl) {
       headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } })
   });
   if (!r.ok) throw new Error(`Email provider error ${r.status}`);
-  return markSent(id, { providerRef: (await r.json()).id, actor: 'provider:resend' });
+  return markSent(id, { providerRef: (await r.json()).id, actor: 'provider:resend', countsAsResponse });
 }
 
 /** Mark as sent (manual send, simulated demo send, or provider confirmation). */
-export function markSent(id, { providerRef = 'manual', actor = 'user' } = {}) {
+export function markSent(id, { providerRef = 'manual', actor = 'user', countsAsResponse } = {}) {
   const o = one('SELECT * FROM outreach WHERE id = ?', id);
   if (o.status !== 'approved') throw new Error('Only approved messages can be marked sent');
   update('outreach', id, { status: 'sent', sent_at: now(), provider_ref: o.is_demo ? 'demo-simulated' : providerRef });
-  applyEvent(o.lead_id, 'outreach_sent', { actor, detail: `${o.subject}${o.is_demo ? ' (simulated)' : ''}` });
+  if (o.step === 0) {
+    logActivity(o.lead_id, 'auto_ack_sent', `Automatic acknowledgement sent${o.is_demo ? ' (simulated)' : ''} — the response clock keeps running`, actor, o.is_demo);
+  } else {
+    applyEvent(o.lead_id, 'outreach_sent', { actor, detail: `${o.subject}${o.is_demo ? ' (simulated)' : ''}` });
+  }
+  // A real person's message stops the speed-to-lead clock; automatic acknowledgements never do.
+  if (countsAsResponse ?? o.step !== 0) markResponded(o.lead_id, { channel: 'email', actor });
+  return getOutreach(id);
+}
+
+/**
+ * Instant acknowledgement for consented inbound requests, from an admin-approved template.
+ * Sent automatically only with a sending provider (or simulated for demo records); otherwise
+ * it waits in "Approved — to send". It does not stop the response clock.
+ */
+export async function maybeAutoAck(leadId, fetchImpl = fetch) {
+  const s = getSettings();
+  const a = s.sla.autoAck;
+  if (!s.sla.enabled || !a.enabled || !a.approvedAt) return null;
+  const lead = one('SELECT * FROM leads WHERE id = ?', leadId);
+  if (!lead || lead.suppressed) return null;
+  if (one('SELECT 1 FROM outreach WHERE lead_id = ? AND step = 0', leadId)) return null;
+  const b = one('SELECT * FROM businesses WHERE id = ?', lead.business_id);
+  const contact = pickContact(b.id);
+  if (!contact) return null;
+  const first = contact.name ? contact.name.split(' ')[0] : 'there';
+  const fill = (t) => String(t || '').replace(/\{first_name\}/g, first).replace(/\{business\}/g, b.name).replace(/\{company\}/g, s.company.name).replace(/\{sender\}/g, s.company.senderName);
+  const row = { lead_id: leadId, contact_id: contact.id, step: 0, subject: fill(a.subject), body: `${fill(a.body).trim()}${footer(s, leadId, contact.id)}`,
+    personalization: ['automatic acknowledgement'], generator: 'approved template', status: 'approved', approved_by: a.approvedBy, approved_at: now(), is_demo: lead.is_demo };
+  const id = insert('outreach', row);
+  const compliance = complianceCheck({ ...row, id }, s);
+  update('outreach', id, { compliance, status: compliance.ok ? 'approved' : 'blocked' });
+  if (!compliance.ok) return getOutreach(id);
+  if (lead.is_demo) return markSent(id, { actor: 'auto-ack', countsAsResponse: false });
+  if (s.outreach.provider === 'resend' && config.resendKey) return sendViaResend(id, s, fetchImpl, { countsAsResponse: false });
   return getOutreach(id);
 }
 
@@ -279,7 +314,7 @@ export async function runSequences() {
   const s = getSettings();
   const iv = s.outreach.followUpIntervalsDays;
   const due = all(`SELECT o.* FROM outreach o JOIN leads l ON l.id = o.lead_id
-    WHERE o.status = 'sent' AND o.response IS NULL AND l.suppressed = 0 AND l.stage NOT IN ('won','lost','nurture','meeting','proposal','negotiation','engaged')
+    WHERE o.status = 'sent' AND o.step >= 1 AND o.response IS NULL AND l.suppressed = 0 AND l.stage NOT IN ('won','lost','nurture','meeting','proposal','negotiation','engaged')
     AND NOT EXISTS (SELECT 1 FROM outreach n WHERE n.lead_id = o.lead_id AND n.step > o.step)`);
   let drafted = 0;
   for (const o of due) {

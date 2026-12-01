@@ -5,6 +5,7 @@ import { STAGES, forecast, stalledLeads } from './pipeline.js';
 import { industryLabel } from './industries.js';
 import { gridClusters } from './geo.js';
 import { AGENTS } from './agents.js';
+import { slaStats } from './sla.js';
 
 const LABEL_TO_KEY = Object.fromEntries(STAGES.map((s) => [s.label, s.key]));
 const IDX = Object.fromEntries(STAGES.map((s, i) => [s.key, i]));
@@ -36,7 +37,7 @@ export function dashboard(q = {}) {
   const isQualified = (l) => far(l) >= qualifiedIdx;
   const won = leads.filter((l) => l.stage === 'won'), lost = leads.filter((l) => l.stage === 'lost');
 
-  const out = all(`SELECT o.status, o.response, o.lead_id, o.sent_at FROM outreach o JOIN leads l ON l.id = o.lead_id JOIN businesses b ON b.id = l.business_id WHERE 1=1 ${f.where}`, ...f.params);
+  const out = all(`SELECT o.status, o.response, o.lead_id, o.sent_at FROM outreach o JOIN leads l ON l.id = o.lead_id JOIN businesses b ON b.id = l.business_id WHERE o.step >= 1 ${f.where}`, ...f.params);
   const sent = out.filter((o) => o.status === 'sent');
   const replied = sent.filter((o) => ['positive', 'neutral', 'negative', 'unsubscribe'].includes(o.response));
   const contactedLeads = new Set(sent.map((o) => o.lead_id));
@@ -96,6 +97,7 @@ export function dashboard(q = {}) {
     bySource: group('source'),
     byClass: ['hot', 'warm', 'cold', 'low'].map((c) => ({ key: c, count: leads.filter((l) => l.class === c).length })),
     trend: dailyTrend(leads),
+    speedToLead: (({ medianMinutes, p90Minutes, metRate, judged, openNow, overdueNow, total }) => ({ medianMinutes, p90Minutes, metRate, judged, openNow, overdueNow, total }))(slaStats({ demo: q.demo, from: q.from })),
     agents: agentPerformance(),
     stalled: stalledLeads().slice(0, 8)
   };

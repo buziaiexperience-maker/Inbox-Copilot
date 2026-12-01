@@ -15,6 +15,7 @@ import { approveOutreach, markSent } from './outreach.js';
 import { dashboard } from './analytics.js';
 import { stalledLeads, moveStage, STAGE_KEYS } from './pipeline.js';
 import { insights } from './learning.js';
+import { checkSlas } from './sla.js';
 
 const NEED_GROUPS = {
   outdated_website: ['website_outdated', 'website_not_mobile', 'website_no_https', 'outdated_tech', 'website_slow', 'website_missing'],
@@ -57,7 +58,10 @@ export function followupsNeeded() {
   const intent = all(`SELECT l.id, b.name, s.title, s.observed_at FROM signals s JOIN businesses b ON b.id = s.business_id JOIN leads l ON l.business_id = b.id
     WHERE s.category = 'verified_intent' AND s.observed_at >= ? AND l.stage NOT IN ('meeting','proposal','negotiation','won','lost') AND l.suppressed = 0 ORDER BY s.observed_at DESC`, new Date(Date.now() - 14 * 86400e3).toISOString());
   const tasks = all(`SELECT t.id, t.title, t.due_at, t.lead_id FROM tasks t WHERE t.done_at IS NULL AND t.due_at <= ? ORDER BY t.due_at`, new Date(Date.now() + 86400e3).toISOString());
-  return { verifiedIntentAwaitingResponse: intent.slice(0, 20), repliesAwaitingFollowUp: replies.slice(0, 20), stalled: stalled.slice(0, 20), tasksDue: tasks.slice(0, 20) };
+  checkSlas();
+  const responseDeadlines = all(`SELECT r.lead_id AS id, b.name, r.signal_title, r.due_at, r.status FROM response_slas r JOIN leads l ON l.id = r.lead_id JOIN businesses b ON b.id = l.business_id
+    WHERE r.status IN ('open','breached') ORDER BY r.due_at`);
+  return { responseDeadlines: responseDeadlines.slice(0, 20), verifiedIntentAwaitingResponse: intent.slice(0, 20), repliesAwaitingFollowUp: replies.slice(0, 20), stalled: stalled.slice(0, 20), tasksDue: tasks.slice(0, 20) };
 }
 
 export function nextBestActions(limit = 15) {
@@ -170,7 +174,7 @@ export function parseCommand(text) {
   if (/(send|approve)\b.*(outreach|email|draft|message)/.test(t)) return [['pending_approvals', {}]];
   if (/(generate|draft|write).*(outreach|email|message)/.test(t)) return [['draft_outreach', { limit: n || 5 }]];
   if (/(conversion|win) rate|highest conversion|convert best/.test(t)) return [['conversion_by_industry', {}]];
-  if (/immediate follow|need.* follow|follow-?up/.test(t)) return [['followups_needed', {}]];
+  if (/immediate follow|need.* follow|follow-?up|speed.to.lead|response time|overdue|respond/.test(t)) return [['followups_needed', {}]];
   if (/next best action|recommend.*action/.test(t)) return [['next_best_actions', { limit: n || 15 }]];
   if (/weekly|report/.test(t)) return [['weekly_report', {}]];
   const q = { industry: industry || undefined, zip, radius_mi: radius || (zip ? 25 : undefined), limit: n || 25 };
@@ -207,7 +211,7 @@ export async function ask(text, user, history = []) {
     if (tool === 'draft_outreach') notes.push(`Drafted ${r.drafted} personalized message(s) into the approval queue. Nothing has been sent.`);
     if (tool === 'pending_approvals') { notes.push(r.length ? `${r.length} draft(s) are waiting for approval. Confirm below to approve them — sending only happens after you confirm.` : 'No drafts are waiting for approval.'); if (r.length) await exec('request_send_outreach', { outreach_ids: r.map((x) => x.id) }); }
     if (tool === 'conversion_by_industry') notes.push(r.some((x) => x.winRate != null) ? 'Win rates by industry (closed deals only):' : 'No closed deals yet, so win rates are not available.');
-    if (tool === 'followups_needed') notes.push(`${r.verifiedIntentAwaitingResponse.length} intent signals awaiting response, ${r.repliesAwaitingFollowUp.length} replies to follow up, ${r.stalled.length} stalled deals, ${r.tasksDue.length} tasks due.`);
+    if (tool === 'followups_needed') notes.push(`${r.responseDeadlines.filter((x) => x.status === 'breached').length} response deadlines overdue, ${r.responseDeadlines.filter((x) => x.status === 'open').length} running. ${r.verifiedIntentAwaitingResponse.length} intent signals awaiting response, ${r.repliesAwaitingFollowUp.length} replies to follow up, ${r.stalled.length} stalled deals, ${r.tasksDue.length} tasks due.`);
     if (tool === 'next_best_actions') notes.push('Recommended next action per open opportunity, highest priority first:');
     if (tool === 'weekly_report') notes.push('Here is the last 7 days:');
   }

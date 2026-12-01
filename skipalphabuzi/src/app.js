@@ -19,6 +19,7 @@ import { ask, confirmAction, searchLeads, weeklyReport } from './assistant.js';
 import { submitInbound, chatTurn, landingContent, priceEstimate } from './inbound.js';
 import { abResults, insights, invalidateLearning } from './learning.js';
 import { startScheduler } from './scheduler.js';
+import { slaQueue, slaStats, markResponded, checkSlas, CHANNELS, BUCKETS } from './sla.js';
 
 const ROLES = ['viewer', 'rep', 'manager', 'admin'];
 const atLeast = (role) => (req, res, next) => (ROLES.indexOf(req.user?.role) >= ROLES.indexOf(role) ? next() : res.status(403).json({ error: `Requires ${role} role` }));
@@ -140,7 +141,7 @@ export function createApp() {
     industries: INDUSTRIES.map((i) => ({ key: i.key, label: i.label, naics: i.naics, subs: Object.entries(i.subs).map(([k, s]) => ({ key: k, label: s.label, naics: s.naics })) })),
     stages: STAGES, signalTypes: SIGNAL_TYPES, signalCategories: CATEGORY_LABELS, radiusOptions: RADIUS_OPTIONS, sizeBands: SIZE_BANDS,
     providers: providerStatus(), agents: Object.entries(AGENTS).map(([k, a]) => ({ key: k, label: a.label, does: a.does })),
-    integrations: integrations(), roles: ROLES, thresholds: getSettings().scoring.thresholds
+    integrations: integrations(), roles: ROLES, tz: config.tz, thresholds: getSettings().scoring.thresholds
   }));
 
   // ---------- dashboards ----------
@@ -171,6 +172,7 @@ export function createApp() {
       contacts: all('SELECT * FROM contacts WHERE business_id = ?', b.id).map(({ email_enc, phone_enc, email_hash, ...c }) => ({ ...c, email: reveal ? decrypt(email_enc) : email_enc ? '•••' : null, phone: reveal ? decrypt(phone_enc) : null, suppressed: Boolean(email_hash && one('SELECT 1 FROM suppression WHERE email_hash = ?', email_hash)) })),
       activities: all('SELECT * FROM activities WHERE lead_id = ? ORDER BY at DESC, id DESC LIMIT 100', l.id),
       outreach: all('SELECT id FROM outreach WHERE lead_id = ? ORDER BY id DESC', l.id).map((o) => getOutreach(o.id)),
+      sla: one(`SELECT r.*, u.name AS owner_name, u.email AS owner_email FROM response_slas r LEFT JOIN users u ON u.id = r.owner_id WHERE r.lead_id = ? AND r.status <> 'cancelled' ORDER BY r.id DESC`, l.id) || null,
       tasks: all('SELECT * FROM tasks WHERE lead_id = ? ORDER BY done_at IS NOT NULL, due_at', l.id),
       owner: l.owner_id ? one('SELECT id, name, email FROM users WHERE id = ?', l.owner_id) : null
     });
@@ -209,7 +211,9 @@ export function createApp() {
   app.get('/api/pipeline', (req, res) => {
     const demo = req.query.demo === 'exclude' ? 'AND l.is_demo = 0' : '';
     const own = req.query.mine ? `AND l.owner_id = ${Number(req.user.id)}` : '';
-    const rows = all(`SELECT l.id, l.stage, l.score, l.class, l.value, l.is_demo, l.stage_locked, l.stage_changed_at, l.last_activity_at, l.next_action, l.suppressed, b.name, b.industry, b.city, b.zip
+    checkSlas();
+    const rows = all(`SELECT l.id, l.stage, l.score, l.class, l.value, l.is_demo, l.stage_locked, l.stage_changed_at, l.last_activity_at, l.next_action, l.suppressed, b.name, b.industry, b.city, b.zip,
+      (SELECT r.due_at FROM response_slas r WHERE r.lead_id = l.id AND r.status IN ('open','breached') ORDER BY r.due_at LIMIT 1) AS sla_due
       FROM leads l JOIN businesses b ON b.id = l.business_id WHERE 1=1 ${demo} ${own} ORDER BY l.score DESC`);
     const lim = getSettings().pipeline.stalledDays;
     const cols = STAGES.map((s) => {
@@ -319,8 +323,8 @@ export function createApp() {
   app.post('/api/assistant/confirm/:id', rep, h(async (req, res) => res.json(await confirmAction(req.params.id, req.user))));
 
   // ---------- notifications, settings, users, audit ----------
-  app.get('/api/notifications', (_q, res) => res.json(all('SELECT * FROM notifications ORDER BY id DESC LIMIT 50')));
-  app.post('/api/notifications/read', (_q, res) => { run('UPDATE notifications SET read = 1'); res.json({ ok: true }); });
+  app.get('/api/notifications', (req, res) => { checkSlas(); res.json(all('SELECT * FROM notifications WHERE user_id IS NULL OR user_id = ? ORDER BY id DESC LIMIT 50', req.user.id)); });
+  app.post('/api/notifications/read', (req, res) => { run('UPDATE notifications SET read = 1 WHERE user_id IS NULL OR user_id = ?', req.user.id); res.json({ ok: true }); });
   app.get('/api/settings', (_q, res) => res.json(getSettings()));
   app.put('/api/settings/:group', admin, h((req, res) => {
     const g = req.params.group;
@@ -330,11 +334,45 @@ export function createApp() {
       const sum = Object.values(w).reduce((a, b) => a + Number(b), 0);
       if (Math.round(sum) !== 100) throw new Error(`Scoring weights must add up to 100 (now ${sum})`);
     }
-    saveSetting(g, { ...getSettings()[g], ...req.body });
+    const next = { ...getSettings()[g], ...req.body };
+    if (g === 'sla') {
+      const t = next.targets || {};
+      for (const [k, v] of Object.entries(t)) if (!SIGNAL_TYPES[k] || !(Number(v) > 0) || Number(v) > 10080) throw new Error(`Invalid response target for ${k}`);
+      const bh = next.businessHours || {};
+      if (bh.enabled && !(bh.start >= 0 && bh.end <= 24 && bh.start < bh.end && Array.isArray(bh.days) && bh.days.length)) throw new Error('Business hours need a start before the end and at least one day');
+      // Saving the acknowledgement template as an admin is the approval; any later edit re-stamps it.
+      if (next.autoAck) next.autoAck = { ...next.autoAck, approvedBy: req.user.id, approvedByEmail: req.user.email, approvedAt: now() };
+    }
+    saveSetting(g, next);
     if (g === 'scoring') rescoreAll();
     if (g === 'automation') startScheduler();
     res.json(getSettings()[g]);
   }));
+  // ---------- speed to lead ----------
+  app.get('/api/sla/queue', (req, res) => res.json(slaQueue({ demo: req.query.demo })));
+  app.get('/api/sla/stats', (req, res) => res.json(slaStats({ demo: req.query.demo, from: req.query.from })));
+  app.get('/api/sla/meta', (_q, res) => res.json({ channels: CHANNELS, buckets: BUCKETS.map(({ key, label }) => ({ key, label })) }));
+  app.post('/api/leads/:id/respond', rep, h((req, res) => {
+    const l = one('SELECT * FROM leads WHERE id = ?', req.params.id);
+    if (!l) throw Object.assign(new Error('Lead not found'), { status: 404 });
+    const channel = CHANNELS[req.body?.channel] ? req.body.channel : 'other';
+    const note = String(req.body?.note || '').slice(0, 500);
+    logActivity(l.id, 'response_logged', `${CHANNELS[channel]}${note ? `: ${note}` : ''}`, req.user.email, l.is_demo);
+    const closed = markResponded(l.id, { channel, actor: req.user.email });
+    if (!l.owner_id) update('leads', l.id, { owner_id: req.user.id });
+    res.json({ ok: true, closedDeadlines: closed, sla: one(`SELECT * FROM response_slas WHERE lead_id = ? ORDER BY id DESC`, l.id) || null });
+  }));
+  app.post('/api/sla/:id/assign', mgr, h((req, res) => {
+    const r = one('SELECT * FROM response_slas WHERE id = ?', req.params.id);
+    const u = one('SELECT id, name, email FROM users WHERE id = ?', req.body?.userId);
+    if (!r || !u) throw Object.assign(new Error('Deadline or user not found'), { status: 404 });
+    update('response_slas', r.id, { owner_id: u.id });
+    update('leads', r.lead_id, { owner_id: u.id });
+    logActivity(r.lead_id, 'assigned', `Reassigned to ${u.name || u.email} by ${req.user.email}`, req.user.email);
+    insert('notifications', { type: 'sla_assigned', title: `Assigned to you: respond by ${r.due_at.slice(11, 16)} UTC`, lead_id: r.lead_id, user_id: u.id });
+    res.json({ ok: true });
+  }));
+  app.get('/api/team', (_q, res) => res.json(all(`SELECT id, name, email, role FROM users WHERE role IN ('rep','manager','admin') ORDER BY role, email`)));
   app.get('/api/users', admin, (_q, res) => res.json(all('SELECT id, email, name, role, created_at FROM users')));
   app.post('/api/users', admin, h((req, res) => {
     const { email, name, role = 'rep', password } = req.body || {};

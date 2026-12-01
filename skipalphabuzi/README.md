@@ -19,7 +19,7 @@ outreach for human approval, and learns from what actually converts.
 cd skipalphabuzi
 npm install
 npm run demo                # http://localhost:4000 — admin@skipalphabuzi.local / demo
-npm test                    # 18 tests: scoring gates, dedupe, compliance, RBAC, assistant, inbound
+npm test                    # 26 tests: scoring gates, dedupe, compliance, RBAC, assistant, inbound, speed to lead
 ```
 
 For real use: copy `.env.example` to `.env`, set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`,
@@ -39,6 +39,7 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 | **Buying signals** | 28 signal types in four categories (verified intent, engagement, trigger event, inferred need), each with timestamp, source, URL, confidence and verification; real website audit (HTTPS, mobile, copyright year, CMS/jQuery age, speed, booking/contact forms) |
 | **Enrichment** | Profile where each field is labeled Verified / Estimate / AI inference / Unknown; pain points, recommended services and outreach strategy (Claude or rules) |
 | **Scoring** | 10 weighted factors (configurable, sum 100), time-decayed signals, evidence gates (warm/hot need intent or engagement), full explanation + next best action, auto re-score on new evidence |
+| **Speed to lead** | Response deadlines per signal type (e.g. consultation request 5 min, positive reply 1 h), optional business hours, least-loaded auto-assignment, live countdowns, escalation to managers with urgent tasks, admin-approved instant acknowledgement (never counts as a response), conversion by response time, per-owner response stats |
 | **Pipeline** | 13-stage drag-and-drop Kanban, event-driven auto-progression (forward-only), manual pinning, required lost reasons, values, owners, tasks, timelines, stalled alerts, probability-weighted forecast |
 | **Outreach** | Personalized drafts from real signals, compliance gate (CAN-SPAM address, unsubscribe, suppression, frequency caps), manager approval, manual or Resend sending, reply classification, auto-stop on decline/opt-out, follow-up sequences, A/B variants with significance testing |
 | **Inbound** | Embeddable widget for any site incl. B12: consultation, booking, assessment (with score), pricing calculator, resource download, newsletter, AI chat qualifier; industry × ZIP landing pages; consent + UTM capture; auto-enrich and route |
@@ -62,10 +63,11 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 - [Database schema](docs/DATA-MODEL.md) · [PostgreSQL + PostGIS DDL](db/postgres/001_init.sql)
 - [User journeys, roadmap, operating costs](docs/PLAN.md)
 - [Security, privacy & compliance](docs/COMPLIANCE.md)
+- [Speed to lead](docs/SPEED-TO-LEAD.md)
 
 ## API overview
 
-Authenticated (cookie session): `/api/dashboard`, `/api/geo`, `/api/leads`, `/api/leads/:id` (+ `/stage`,
+Authenticated (cookie session): `/api/sla/queue`, `/api/sla/stats`, `/api/leads/:id/respond`, `/api/sla/:id/assign`, `/api/dashboard`, `/api/geo`, `/api/leads`, `/api/leads/:id` (+ `/stage`,
 `/outreach`, `/meeting`, `/signals`, `/contacts`, `/tasks`, `/enrich`), `/api/pipeline`, `/api/outreach`
 (+ `/approve`, `/reject`, `/sent`, `/response`), `/api/territories`, `/api/icps`, `/api/discover`,
 `/api/campaigns`, `/api/agents/:name/run`, `/api/assistant`, `/api/settings/:group`, `/api/import/leads`,

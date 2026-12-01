@@ -22,7 +22,8 @@ const ICON = {
   moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
-  x: '<path d="M18 6 6 18M6 6l12 12"/>'
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
 
@@ -57,6 +58,36 @@ const demoBadge = (d) => (d ? '<span class="badge demo" title="Synthetic demonst
 const scoreRing = (s, c) => `<span class="score" style="--v:${s};--c:var(--${c})" aria-label="Score ${s}"><span>${s}</span></span>`;
 const basisBadge = (b) => `<span class="badge basis-${b}">${({ verified: 'Verified', estimate: 'Estimate', inference: 'AI inference', unknown: 'Unknown' })[b] || b}</span>`;
 const catBadge = (c) => `<span class="badge cat-${c}">${state.meta.signalCategories[c] || c}</span>`;
+// ---------- speed-to-lead helpers ----------
+const fmtMin = (m) => (m == null ? '—' : m < 1 ? '< 1 min' : m < 60 ? `${Math.round(m)} min` : m < 1440 ? `${+(m / 60).toFixed(1)} h` : `${+(m / 1440).toFixed(1)} days`);
+function fmtLeft(ms) {
+  const a = Math.abs(ms), m = Math.floor(a / 60000), sec = Math.floor(a / 1000) % 60;
+  const t = m < 60 ? `${m}:${String(sec).padStart(2, '0')}` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h`;
+  return ms >= 0 ? `${t} left` : `Overdue ${t}`;
+}
+const clock = (due) => `<span class="clock" data-due="${esc(due)}" role="timer"></span>`;
+function tickClocks() {
+  $$('[data-due]').forEach((el) => {
+    const ms = new Date(el.dataset.due) - Date.now();
+    el.textContent = `⏱ ${fmtLeft(ms)}`;
+    el.classList.toggle('late', ms < 0); el.classList.toggle('soon', ms >= 0 && ms < 5 * 60e3);
+  });
+}
+setInterval(tickClocks, 1000);
+const CHANNEL_LABELS = { call: 'call', email: 'email', meeting: 'meeting', sms: 'text' };
+const respondButtons = (leadId) => `<div class="row" style="margin-top:8px">${Object.entries(CHANNEL_LABELS).map(([k, l]) => `<button class="btn sm" data-respond="${leadId}" data-ch="${k}">Log ${l}</button>`).join('')}</div>`;
+function bindRespond(root, after) {
+  $$('[data-respond]', root).forEach((b) => (b.onclick = guard(async (e) => {
+    e.stopPropagation();
+    const note = prompt(`What happened on the ${CHANNEL_LABELS[b.dataset.ch]}? (optional note)`, '');
+    if (note === null) return;
+    const r = await post(`/api/leads/${b.dataset.respond}/respond`, { channel: b.dataset.ch, note });
+    const sl = r.sla;
+    toast(sl && sl.first_response_at ? `Response logged — ${fmtMin(sl.response_ms / 60000)} after the request (${sl.status === 'met' ? 'within' : 'outside'} target)` : 'Response logged');
+    after();
+  })));
+}
+const kpiCard = (label, value, note = '', cls = '') => `<div class="card kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="note">${note}</div></div>`;
 const stageLabel = (k) => state.meta.stages.find((s) => s.key === k)?.label || k;
 const industryOpts = (sel = '') => `<option value="">All industries</option>${state.meta.industries.map((i) => `<option value="${i.key}" ${i.key === sel ? 'selected' : ''}>${esc(i.label)}</option>`).join('')}`;
 const radiusOpts = (sel = 25) => state.meta.radiusOptions.map((r) => `<option ${r == sel ? 'selected' : ''} value="${r}">${r} mi</option>`).join('');
@@ -77,7 +108,7 @@ function columnChart(points, { h = 150, key = 'discovered' } = {}) {
 
 // ---------- shell ----------
 const ROUTES = [
-  ['dashboard', 'Dashboard', 'dash'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['map', 'Geo intelligence', 'map'],
+  ['dashboard', 'Dashboard', 'dash'], ['speed', 'Speed to lead', 'clock'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['map', 'Geo intelligence', 'map'],
   ['outreach', 'Outreach', 'mail'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['settings', 'Settings', 'gear']
 ];
 function renderShell() {
@@ -123,7 +154,7 @@ async function route() {
   $('#side').classList.remove('on');
   const page = $('#page');
   page.innerHTML = '<div class="skeleton"></div>';
-  try { await VIEWS[state.route](page); } catch (e) { if (e.message !== 'Signed out') page.innerHTML = `<div class="callout err">${esc(e.message)}</div>`; }
+  try { await VIEWS[state.route](page); tickClocks(); } catch (e) { if (e.message !== 'Signed out') page.innerHTML = `<div class="callout err">${esc(e.message)}</div>`; }
 }
 window.addEventListener('hashchange', route);
 
@@ -151,6 +182,8 @@ VIEWS.dashboard = async (page) => {
     ${kpi('Total discovered leads', fmt(k.totalLeads), `${fmt(k.newToday)} new today`, 'hero')}
     ${kpi('Qualified prospects', fmt(k.qualified), `${pct(k.totalLeads ? Math.round((k.qualified / k.totalLeads) * 1000) / 10 : null)} of discovered`)}
     ${kpi('Hot / warm leads', `${fmt(k.hot)} / ${fmt(k.warm)}`, 'Requires intent or engagement evidence')}
+    ${d.speedToLead ? kpi('Median first response', fmtMin(d.speedToLead.medianMinutes), d.speedToLead.overdueNow ? `<span style="color:var(--bad)">${d.speedToLead.overdueNow} overdue now</span>` : `${d.speedToLead.openNow} waiting · <a href="#/speed">queue →</a>`) : ''}
+    ${d.speedToLead ? kpi('Responded within target', pct(d.speedToLead.metRate), `${fmt(d.speedToLead.judged)} response deadlines`) : ''}
     ${kpi('Outreach response rate', pct(k.responseRate), `${fmt(k.outreachSent)} sent`)}
     ${kpi('Appointment booking rate', pct(k.bookingRate), `${fmt(k.meetings)} meetings booked`)}
     ${kpi('Win rate', pct(k.winRate), `${fmt(k.won)} won · ${fmt(k.lost)} lost`)}
@@ -186,6 +219,46 @@ VIEWS.dashboard = async (page) => {
   bindLeadLinks(page);
 };
 function bindLeadLinks(root) { $$('[data-lead]', root).forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); openLead(el.dataset.lead); })); }
+
+// ---------- speed to lead ----------
+VIEWS.speed = async (page) => {
+  const demo = state.filters.demo || '';
+  const [q, st, team] = await Promise.all([api(`/api/sla/queue?demo=${demo}`), api(`/api/sla/stats?demo=${demo}`), can('manager') ? api('/api/team') : []]);
+  const overdue = q.open.filter((r) => r.status === 'breached').length;
+  const ownerCell = (r) => (can('manager') && team.length
+    ? `<select data-assign="${r.id}" aria-label="Owner">${team.map((u) => `<option value="${u.id}" ${u.id === r.owner_id ? 'selected' : ''}>${esc(u.name || u.email)}</option>`).join('')}</select>`
+    : esc(r.owner_name || r.owner_email || 'Unassigned'));
+  const withData = st.buckets.filter((b) => b.n);
+  page.innerHTML = `${demoBanner(st.includesDemo || q.open.some((r) => r.is_demo))}
+  <div class="page-head"><div><h1>Speed to lead</h1><p>Bookings, consultation requests, form fills and positive replies start a response clock. The lead is assigned automatically; missing the deadline alerts managers.</p></div><div class="right row">${demoFilter()}</div></div>
+  <div class="kpis">
+    ${kpiCard('Waiting for a response', fmt(q.open.length), overdue ? `<span style="color:var(--bad)">${overdue} overdue</span>` : 'none overdue', overdue ? '' : 'hero')}
+    ${kpiCard('Median first response', fmtMin(st.medianMinutes), st.p90Minutes != null ? `90% answered within ${fmtMin(st.p90Minutes)}` : 'No responses yet')}
+    ${kpiCard('Responded within target', pct(st.metRate), `${fmt(st.judged)} deadlines closed or overdue`)}
+    ${kpiCard('Response clocks started', fmt(st.total), 'All time')}
+  </div>
+  <div class="bento" style="margin-top:14px">
+    <div class="card span-12"><header><h2>Response queue</h2><span class="sub">Soonest deadline first</span></header>
+      ${q.open.length ? `<div class="tbl-wrap"><table><tr><th>Deadline</th><th>Prospect</th><th>What happened</th><th>Owner</th><th>Respond</th></tr>
+      ${q.open.map((r) => `<tr><td>${clock(r.due_at)}<div class="tiny muted">target ${fmtMin(r.target_minutes)}</div></td>
+        <td><a href="#" data-lead="${r.lead_id}"><b>${esc(r.name)}</b></a> ${demoBadge(r.is_demo)}<div>${clsBadge(r.class)}</div></td>
+        <td class="tiny">${esc(r.signal_title)}<div class="muted">${ago(r.started_at)}</div></td><td>${ownerCell(r)}</td>
+        <td>${can('rep') ? respondButtons(r.lead_id).replace('style="margin-top:8px"', '') : ''}</td></tr>`).join('')}</table></div>` : '<div class="empty">Nobody is waiting. New inbound requests and replies will appear here with a countdown.</div>'}</div>
+    <div class="card span-7"><header><h2>Conversion by response time</h2><span class="sub">Share of leads that reached a meeting</span></header>
+      ${withData.length ? hbars(withData.map((b) => ({ label: b.label, value: b.meetingRate ?? 0, n: b.n, won: b.won, winRate: b.winRate })), { max: 100, fmtv: (v) => `${v}%`, tipf: (r) => `${r.label}: ${r.n} leads · ${r.value}% got a meeting · ${r.won} won${r.winRate != null ? ` (${r.winRate}% of closed)` : ''}` }) : '<div class="empty">Needs responded leads</div>'}
+      <table style="margin-top:10px"><tr><th>Response time</th><th class="n">Leads</th><th class="n">Got a meeting</th><th class="n">Won</th></tr>${st.buckets.map((b) => `<tr><td>${esc(b.label)}</td><td class="n">${b.n}</td><td class="n">${pct(b.meetingRate)}</td><td class="n">${b.won}</td></tr>`).join('')}</table>
+      <p class="tiny muted">Small groups swing a lot — read rates with their lead counts. This compares outcomes; it doesn't prove that speed caused them.</p></div>
+    <div class="card span-5"><header><h2>By owner</h2></header><table><tr><th>Owner</th><th class="n">Waiting</th><th class="n">Median</th><th class="n">Within target</th></tr>
+      ${st.byOwner.map((o) => `<tr><td>${esc(o.owner)}</td><td class="n">${o.open}</td><td class="n">${fmtMin(o.medianMinutes)}</td><td class="n">${pct(o.metRate)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No data yet</td></tr>'}</table></div>
+    <div class="card span-12"><header><h2>Recent responses</h2></header>${q.recent.length ? `<div class="tbl-wrap"><table><tr><th>Prospect</th><th>Request</th><th class="n">Responded in</th><th>How</th><th>By</th><th></th></tr>
+      ${q.recent.map((r) => `<tr class="click" data-lead="${r.lead_id}"><td>${esc(r.name)} ${demoBadge(r.is_demo)}</td><td class="tiny">${esc(r.signal_title)}</td><td class="n">${fmtMin(r.response_ms / 60000)}</td><td>${esc(r.response_channel || '')}</td><td class="tiny">${esc(r.responder || '')}</td><td><span class="badge ${r.status === 'met' ? 'ok' : 'err'}">${r.status === 'met' ? 'Within target' : 'Late'}</span></td></tr>`).join('')}</table></div>` : '<div class="empty">No responses logged yet</div>'}</div>
+  </div>`;
+  bindDemoSeg(() => VIEWS.speed(page));
+  bindLeadLinks(page);
+  bindRespond(page, () => VIEWS.speed(page));
+  $$('[data-assign]', page).forEach((sel) => (sel.onchange = guard(async () => { await post(`/api/sla/${sel.dataset.assign}/assign`, { userId: Number(sel.value) }); toast('Reassigned and notified'); })));
+  tickClocks();
+};
 
 // ---------- prospects ----------
 VIEWS.prospects = async (page) => {
@@ -246,6 +319,10 @@ async function openLead(id) {
       <span class="tiny muted">Value</span><input type="number" id="dvalue" value="${l.value || 0}" style="width:100px" ${can('rep') ? '' : 'disabled'} aria-label="Opportunity value">
       ${can('rep') ? `<button class="btn sm primary" id="ddraft" ${l.suppressed ? 'disabled' : ''}>Draft outreach</button><button class="btn sm" id="dmeet">Book meeting</button><button class="btn sm" id="denrich">Refresh</button>` : ''}</div></div>
   <div class="db stack">
+    ${d.sla && ['open', 'breached'].includes(d.sla.status) ? `<div class="callout ${d.sla.status === 'breached' ? 'err' : 'warn'}"><div class="row"><b>Respond to: ${esc(d.sla.signal_title)}</b>${clock(d.sla.due_at)}</div>
+      <div class="tiny muted" style="margin-top:4px">Target ${fmtMin(d.sla.target_minutes)} · owner ${esc(d.sla.owner_name || d.sla.owner_email || 'unassigned')} · started ${ago(d.sla.started_at)}. Sending an approved email or booking a meeting also counts; automatic acknowledgements don't.</div>
+      ${can('rep') ? respondButtons(l.id) : ''}</div>`
+      : d.sla && ['met', 'missed'].includes(d.sla.status) ? `<div class="tiny muted">⏱ First response ${fmtMin(d.sla.response_ms / 60000)} after the request by ${esc(d.sla.responder || '')} — <span class="badge ${d.sla.status === 'met' ? 'ok' : 'err'}">${d.sla.status === 'met' ? 'within' : 'missed'} ${fmtMin(d.sla.target_minutes)} target</span></div>` : ''}
     <div class="callout"><b>Recommended action:</b> ${esc(sb.recommendedAction?.text || l.next_action || '—')}</div>
     ${sb.gate ? `<div class="callout warn">${esc(sb.gate)}</div>` : ''}
     <section class="card"><header><h2>Why this prospect</h2><span class="sub">Score ${l.score}/100 · raw ${sb.rawScore ?? '—'}</span></header>
@@ -279,6 +356,8 @@ async function openLead(id) {
     if (stage === 'won') { value = prompt('Deal value (USD)?', l.value || ''); }
     await post(`/api/leads/${id}/stage`, { stage, reason, value: value ? Number(value) : undefined }); toast(`Moved to ${stageLabel(stage)}`); reopen(); refreshBehind();
   });
+  bindRespond(dr, () => { reopen(); refreshBehind(); });
+  tickClocks();
   const dv = $('#dvalue'); if (dv) dv.onchange = guard(async () => { await api(`/api/leads/${id}`, { method: 'PATCH', body: { value: Number(dv.value) } }); toast('Value saved'); });
   const dd = $('#ddraft'); if (dd) dd.onclick = guard(async () => { dd.disabled = true; dd.textContent = 'Drafting…'; await post(`/api/leads/${id}/outreach`, {}); toast('Draft added to the approval queue'); reopen(); });
   const dm = $('#dmeet'); if (dm) dm.onclick = guard(async () => { const at = prompt('Meeting date/time (YYYY-MM-DD HH:MM)', new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 16).replace('T', ' ')); if (!at) return; await post(`/api/leads/${id}/meeting`, { at: new Date(at.replace(' ', 'T')).toISOString() }); toast('Meeting booked'); reopen(); refreshBehind(); });
@@ -374,7 +453,7 @@ VIEWS.pipeline = async (page) => {
     <div class="kanban">${d.columns.map((c) => `<div class="col" data-stage="${c.key}"><header><b class="tiny">${esc(c.label)}</b><span class="cnt">${c.count}</span><span class="val">${c.value ? money(c.value) : ''}</span></header>
       <div class="cards">${c.items.map((i) => `<div class="kcard ${i.stalled ? 'stalled' : ''}" draggable="${can('rep')}" data-id="${i.id}" data-lead="${i.id}">
         <div class="row"><div class="nm grow">${esc(i.name)}</div>${scoreRing(i.score, i.class)}</div>
-        <div class="row" style="margin:4px 0">${clsBadge(i.class)}${demoBadge(i.is_demo)}${i.stalled ? '<span class="badge" style="color:var(--warn)">⚠ Stalled</span>' : ''}${i.stage_locked ? '<span class="badge neutral">📌</span>' : ''}</div>
+        <div class="row" style="margin:4px 0">${clsBadge(i.class)}${demoBadge(i.is_demo)}${i.sla_due ? clock(i.sla_due) : ''}${i.stalled ? '<span class="badge" style="color:var(--warn)">⚠ Stalled</span>' : ''}${i.stage_locked ? '<span class="badge neutral">📌</span>' : ''}</div>
         <div class="meta">${esc(i.industry)} · ${esc(i.city || i.zip || '')}${i.value ? ` · ${money(i.value)}` : ''}</div><div class="meta" style="margin-top:4px">${esc((i.next_action || '').slice(0, 90))}</div></div>`).join('')}
         ${c.count > c.items.length ? `<div class="tiny muted" style="text-align:center">+${c.count - c.items.length} more · use Prospects filter</div>` : ''}</div></div>`).join('')}</div>`;
   bindDemoSeg(() => VIEWS.pipeline(page));
@@ -533,6 +612,23 @@ VIEWS.settings = async (page) => {
       ${Object.entries(W).map(([k, v]) => `<div class="factor"><div>${esc(k)}</div><input type="range" min="0" max="40" value="${v}" data-w="${k}" ${can('admin') ? '' : 'disabled'} aria-label="${esc(k)} weight"><div class="num tiny" id="wv-${k}">${v}</div></div>`).join('')}
       <p class="tiny muted">Hot ≥ ${s.scoring.thresholds.hot}, warm ≥ ${s.scoring.thresholds.warm}, cold ≥ ${s.scoring.thresholds.cold}. Evidence gates always apply regardless of weights.</p>
       ${can('admin') ? '<button class="btn primary" id="savew">Save & re-score all</button>' : ''}</div>
+    <div class="card span-12"><header><h2>Speed to lead</h2><span class="sub">Response deadlines for high-intent moments</span></header>
+      <div class="form-grid">
+        <label class="f">Response deadlines<select id="sla-enabled" ${can('admin') ? '' : 'disabled'}><option value="true" ${s.sla.enabled ? 'selected' : ''}>On</option><option value="false" ${s.sla.enabled ? '' : 'selected'}>Off</option></select></label>
+        ${Object.entries(state.meta.signalTypes).filter(([, v]) => ['verified_intent', 'engagement'].includes(v.category)).map(([k, v]) => `<label class="f">${esc(v.label)} (min)<input type="number" min="1" max="10080" data-sla-target="${k}" value="${s.sla.targets[k] ?? ''}" placeholder="not timed" ${can('admin') ? '' : 'disabled'}></label>`).join('')}
+      </div>
+      <h3 style="margin-top:14px">Business hours</h3>
+      <div class="row" style="margin-top:6px"><select id="bh-enabled" ${can('admin') ? '' : 'disabled'}><option value="false">Clock runs 24/7</option><option value="true" ${s.sla.businessHours.enabled ? 'selected' : ''}>Count business hours only</option></select>
+        <input type="number" id="bh-start" min="0" max="23" value="${s.sla.businessHours.start}" style="width:70px" aria-label="Start hour"> to <input type="number" id="bh-end" min="1" max="24" value="${s.sla.businessHours.end}" style="width:70px" aria-label="End hour"> <span class="tiny muted">hours in ${esc(state.meta.tz)} (server TZ setting)</span></div>
+      <div class="chips" style="margin-top:8px">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((dname, i) => `<label class="chip ${s.sla.businessHours.days.includes(i) ? 'on' : ''}"><input type="checkbox" data-bh-day="${i}" ${s.sla.businessHours.days.includes(i) ? 'checked' : ''} hidden ${can('admin') ? '' : 'disabled'}>${dname}</label>`).join('')}</div>
+      <h3 style="margin-top:14px">Auto-assign new leads to</h3>
+      <div class="chips" style="margin-top:6px">${['rep', 'manager', 'admin'].map((r) => `<label class="chip ${s.sla.assignRoles.includes(r) ? 'on' : ''}"><input type="checkbox" data-assign-role="${r}" ${s.sla.assignRoles.includes(r) ? 'checked' : ''} hidden ${can('admin') ? '' : 'disabled'}>${r}s</label>`).join('')}<span class="tiny muted">Whoever has the fewest open deadlines gets the lead.</span></div>
+      <h3 style="margin-top:14px">Instant acknowledgement</h3>
+      <p class="tiny muted">Emails website inquiries right away from this approved template. It needs a sending provider (otherwise it waits in Outreach to be sent) and never stops the response clock. Placeholders: {first_name} {business} {company} {sender}.</p>
+      <div class="form-grid"><label class="f">Status<select id="ack-enabled" ${can('admin') ? '' : 'disabled'}><option value="false">Off</option><option value="true" ${s.sla.autoAck.enabled ? 'selected' : ''}>On</option></select></label><label class="f" style="grid-column:span 2">Subject<input type="text" id="ack-subject" value="${esc(s.sla.autoAck.subject)}" ${can('admin') ? '' : 'disabled'}></label></div>
+      <textarea id="ack-body" rows="5" style="margin-top:8px" ${can('admin') ? '' : 'disabled'} aria-label="Acknowledgement body">${esc(s.sla.autoAck.body)}</textarea>
+      <div class="tiny muted">${s.sla.autoAck.approvedAt ? `Approved by ${esc(s.sla.autoAck.approvedByEmail || 'admin')} on ${day(s.sla.autoAck.approvedAt)}. Saving again re-approves.` : 'Not yet approved — saving as an admin approves the template.'}</div>
+      ${can('admin') ? '<button class="btn primary" id="save-sla" style="margin-top:12px">Save speed-to-lead settings</button>' : ''}</div>
     <div class="card span-6"><header><h2>Integrations</h2></header><table>${state.meta.integrations.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.use)}</div></td><td><span class="badge ${/connected|enabled|available/.test(i.status) ? 'ok' : 'neutral'}">${esc(i.status)}</span></td><td class="tiny muted">${esc(i.env)}</td></tr>`).join('')}</table></div>
     <div class="card span-6"><header><h2>Website embed (B12 or any site)</h2></header><p class="tiny muted">Paste into a B12 "Custom code / HTML" block. Forms post to this server; leads are enriched and routed automatically. Landing pages: <a href="/l/healthcare/27610" target="_blank">/l/healthcare/27610</a></p><textarea rows="4" readonly>${esc(embed)}</textarea>
       <h3 style="margin-top:12px">Import / export</h3><div class="row"><a class="btn sm" href="/api/export/leads.csv">Export leads CSV</a>${can('manager') ? '<label class="btn sm">Import CSV<input type="file" id="csvf" accept=".csv" hidden></label>' : ''}</div><p class="tiny muted">CSV columns: name, address, city, state, zip, phone, website, email, industry, naics, lat, lng. Only import data you're licensed to use.</p></div>
@@ -555,6 +651,18 @@ VIEWS.settings = async (page) => {
   $$('[data-prov]', page).forEach((c) => c.addEventListener('change', () => c.parentElement.classList.toggle('on', c.checked)));
   $$('[data-save]', page).forEach((b) => (b.onclick = guard(async () => { await api(`/api/settings/${b.dataset.save}`, { method: 'PUT', body: collect(b.dataset.save) }); toast('Saved'); })));
   $$('[data-w]', page).forEach((r) => (r.oninput = () => { $(`#wv-${r.dataset.w}`).textContent = r.value; $('#wsum').textContent = `Total ${$$('[data-w]', page).reduce((a, x) => a + Number(x.value), 0)} / 100`; }));
+  $$('[data-bh-day], [data-assign-role]', page).forEach((c) => c.addEventListener('change', () => c.parentElement.classList.toggle('on', c.checked)));
+  const ss = $('#save-sla'); if (ss) ss.onclick = guard(async () => {
+    const targets = {};
+    $$('[data-sla-target]', page).forEach((i) => { if (i.value !== '') targets[i.dataset.slaTarget] = Number(i.value); });
+    await api('/api/settings/sla', { method: 'PUT', body: {
+      enabled: $('#sla-enabled').value === 'true', targets,
+      businessHours: { enabled: $('#bh-enabled').value === 'true', start: Number($('#bh-start').value), end: Number($('#bh-end').value), days: $$('[data-bh-day]', page).filter((c) => c.checked).map((c) => Number(c.dataset.bhDay)) },
+      assignRoles: $$('[data-assign-role]', page).filter((c) => c.checked).map((c) => c.dataset.assignRole),
+      autoAck: { ...s.sla.autoAck, enabled: $('#ack-enabled').value === 'true', subject: $('#ack-subject').value, body: $('#ack-body').value }
+    } });
+    toast('Speed-to-lead settings saved'); VIEWS.settings(page);
+  });
   const sw = $('#savew'); if (sw) sw.onclick = guard(async () => { const weights = Object.fromEntries($$('[data-w]', page).map((r) => [r.dataset.w, Number(r.value)])); await api('/api/settings/scoring', { method: 'PUT', body: { weights } }); toast('Weights saved; all leads re-scored'); });
   const uf = $('#uf'); if (uf) uf.onsubmit = guard(async (e) => { e.preventDefault(); await post('/api/users', Object.fromEntries(new FormData(uf))); toast('User added'); VIEWS.settings(page); });
   const cf = $('#csvf'); if (cf) cf.onchange = guard(async () => { const text = await cf.files[0].text(); const r = await post('/api/import/leads', { csv: text, source: 'import' }); toast(`Imported: ${r.created} new, ${r.merged} merged, ${r.skipped} skipped`, 6000); });
@@ -578,7 +686,7 @@ function renderResult(r) {
   if (r.type === 'outreach') return (r.data || []).map((o) => `<div class="tiny">✉ ${esc(o.name)} — ${esc(o.subject)} <span class="badge neutral">${esc(o.status || 'pending')}</span></div>`).join('') + (r.data?.length ? '<a href="#/outreach" class="tiny">Review in Outreach →</a>' : '');
   if (r.type === 'confirm') return `<div class="callout warn tiny" style="margin-top:4px">${esc(r.data.summary)}?<div class="row" style="margin-top:6px"><button class="btn sm primary" data-confirm="${esc(r.data.id)}">Confirm</button><button class="btn sm" data-cancel>Cancel</button></div></div>`;
   if (r.type === 'table') { const rows = r.data || []; if (!rows.length) return ''; const cols = Object.keys(rows[0]).filter((k) => !['id'].includes(k)); return `<div class="tbl-wrap"><table><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>${rows.slice(0, 15).map((x) => `<tr ${x.id ? `class="click" data-lead="${x.id}"` : ''}>${cols.map((c) => `<td>${esc(x[c] ?? '—')}</td>`).join('')}</tr>`).join('')}</table></div>`; }
-  if (r.type === 'followups') { const d = r.data; const sec = (t, a, f) => (a.length ? `<b class="tiny">${t}</b>${a.slice(0, 6).map((x) => `<div class="tiny click" data-lead="${x.id || x.lead_id}">• ${f(x)}</div>`).join('')}` : ''); return sec('Verified intent awaiting response', d.verifiedIntentAwaitingResponse, (x) => `${esc(x.name)}: ${esc(x.title)}`) + sec('Replies to follow up', d.repliesAwaitingFollowUp, (x) => `${esc(x.name)} (${esc(x.response)})`) + sec('Stalled', d.stalled, (x) => `${esc(x.name)} — ${x.idleDays}d in ${esc(x.stage)}`) + sec('Tasks due', d.tasksDue, (x) => esc(x.title)); }
+  if (r.type === 'followups') { const d = r.data; const sec = (t, a, f) => (a.length ? `<b class="tiny">${t}</b>${a.slice(0, 6).map((x) => `<div class="tiny click" data-lead="${x.id || x.lead_id}">• ${f(x)}</div>`).join('')}` : ''); return sec('Response deadlines', d.responseDeadlines || [], (x) => `${esc(x.name)} — ${esc(x.signal_title)} ${clock(x.due_at)}`) + sec('Verified intent awaiting response', d.verifiedIntentAwaitingResponse, (x) => `${esc(x.name)}: ${esc(x.title)}`) + sec('Replies to follow up', d.repliesAwaitingFollowUp, (x) => `${esc(x.name)} (${esc(x.response)})`) + sec('Stalled', d.stalled, (x) => `${esc(x.name)} — ${x.idleDays}d in ${esc(x.stage)}`) + sec('Tasks due', d.tasksDue, (x) => esc(x.title)); }
   if (r.type === 'report') { const d = r.data; return `<div class="tiny"><b>${esc(d.period)}</b>${d.includesDemo ? ' ' + demoBadge(1) : ''}<br>Discovered ${d.discovered} · qualified ${d.qualified} · hot/warm now ${d.hotWarmNow}<br>Outreach sent ${d.outreachSent} · response rate ${pct(d.responseRate)} · meetings ${d.meetings}<br>Won ${d.won} (${money(d.revenue)}) · pipeline ${money(d.pipelineValue)} (weighted ${money(d.weightedPipeline)}) · stalled ${d.stalled}<br>${d.insights.map((i) => `• ${esc(i)}`).join('<br>')}</div>`; }
   return '';
 }

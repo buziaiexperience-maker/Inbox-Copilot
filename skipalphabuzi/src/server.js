@@ -69,9 +69,10 @@ function shiftDemoDates() {
     leads: ['created_at', 'updated_at', 'stage_changed_at', 'closed_at', 'last_activity_at', 'next_action_due'], activities: ['at'],
     tasks: ['due_at', 'done_at', 'created_at'], outreach: ['created_at', 'approved_at', 'sent_at', 'response_at'], costs: ['at'],
     agent_runs: ['started_at'], notifications: ['created_at'], inbound_submissions: ['created_at'], territories: ['created_at', 'last_run_at'],
-    campaigns: ['created_at'], icps: ['created_at'], users: ['created_at'], audit_log: ['at']
+    campaigns: ['created_at'], icps: ['created_at'], users: ['created_at'], audit_log: ['at'],
+    response_slas: ['started_at', 'due_at', 'first_response_at', 'breached_at', 'escalated_at', 'created_at']
   };
-  for (const [table, cols] of Object.entries(COLS))
+  for (const [table, cols] of Object.entries(COLS).filter(([, c]) => c.length))
     run(`UPDATE ${table} SET ${cols.map((c) => `${c} = CASE WHEN ${c} IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ${c}, '+${secs} seconds') END`).join(', ')}`);
   run(`UPDATE settings SET value = ? WHERE key = 'meta'`, JSON.stringify({ seededAt: new Date().toISOString(), shiftedFrom: seededAt }));
   console.log(`Loaded demo snapshot (dates moved forward ${Math.round(secs / 3600)}h)`);

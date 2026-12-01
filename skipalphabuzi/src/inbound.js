@@ -10,6 +10,7 @@ import { resolveZip } from './geo.js';
 import { matchIndustry, INDUSTRIES, industryLabel } from './industries.js';
 import { isEmail } from './security.js';
 import { bookMeeting } from './agents.js';
+import { maybeAutoAck } from './outreach.js';
 import { structured, withFallback } from './ai.js';
 
 export const FORMS = {
@@ -46,7 +47,7 @@ export function priceEstimate(p = {}, pricing = getSettings().company.pricing) {
   return { oneTime: [lo, hi], monthly: p.support ? pr.monthlySupport : null, note: 'Estimate only — final pricing after a discovery call.' };
 }
 
-export async function submitInbound(form, body, { referrer, ip } = {}) {
+export async function submitInbound(form, body, { referrer, ip, isDemo = false } = {}) {
   const f = FORMS[form];
   if (!f) throw Object.assign(new Error('Unknown form'), { status: 400 });
   if (body.website_url_hp) return { ok: true }; // honeypot: silently drop bots
@@ -74,19 +75,20 @@ export async function submitInbound(form, body, { referrer, ip } = {}) {
   const rec = {
     externalId: null, name: bizName, description: payload.interest || '', website: payload.website || (domain ? `https://${domain}` : null),
     zip: loc?.zip || payload.zip || null, city: loc?.city || null, state: loc?.state || null, lat: loc?.lat ?? null, lng: loc?.lng ?? null,
-    phone: payload.phone || null, source: 'inbound', sourceUrl: null, isDemo: false, signals: [], contacts: [],
+    phone: payload.phone || null, source: 'inbound', sourceUrl: null, isDemo, signals: [], contacts: [],
     naics: INDUSTRIES.find((i) => i.key === industry)?.subs && Object.values(INDUSTRIES.find((i) => i.key === industry).subs)[0].naics
   };
   const center = s.company.hqZip ? await resolveZip(s.company.hqZip) : null;
   const r = ingestRecord(rec, { center, refLabel: center ? `HQ ${s.company.hqZip}` : null, leadSource: `inbound:${form}` });
-  addContact(r.businessId, { name: payload.name, title: clean(body.title, 80), email, phone: payload.phone, source: `inbound ${form} form (consented)`, basis: 'verified' });
+  addContact(r.businessId, { name: payload.name, title: clean(body.title, 80), email, phone: payload.phone, source: `inbound ${form} form (consented)`, basis: isDemo ? 'demo' : 'verified', isDemo });
   const detail = [payload.interest, payload.message, payload.timeline && `Timeline: ${payload.timeline}`, payload.budget && `Budget: ${payload.budget}`].filter(Boolean).join(' · ').slice(0, 500);
-  recordSignal(r.businessId, { type: f.signal, title: `${f.label}${payload.interest ? `: ${payload.interest}` : ''}`.slice(0, 120), detail: detail || f.label, source: `Website ${form} form`, verification: 'verified', observedAt: now() });
+  recordSignal(r.businessId, { type: f.signal, title: `${f.label}${payload.interest ? `: ${payload.interest}` : ''}`.slice(0, 120), detail: detail || f.label, source: isDemo ? 'Demo data generator' : `Website ${form} form`, verification: 'verified', observedAt: now(), isDemo });
   if (r.created) await processLead(r.leadId);
   if (form === 'booking' && payload.meetingAt) bookMeeting(r.leadId, { at: payload.meetingAt, actor: 'prospect', source: 'Website booking form' });
   else if (f.event) applyEvent(r.leadId, f.event, { actor: 'prospect', detail: f.label });
   logActivity(r.leadId, 'inbound', `${f.label} submitted${Object.keys(utm).length ? ` (${Object.values(utm).join('/')})` : ''}`, 'prospect');
   update('inbound_submissions', subId, { lead_id: r.leadId });
+  await maybeAutoAck(r.leadId);
   const sc = rescoreLead(r.leadId);
   const settings = getSettings();
   if (settings.notifications.hotLead) insert('notifications', { type: 'inbound', title: `Inbound ${f.label.toLowerCase()}: ${bizName} (${sc.class}, ${sc.score})`, body: detail, lead_id: r.leadId });

@@ -3,6 +3,7 @@ import cron from 'node-cron';
 import { config } from './config.js';
 import { all, getSettings, run } from './db.js';
 import { runAgent } from './agents.js';
+import { checkSlas } from './sla.js';
 
 const jobs = [];
 const safe = (name, fn) => async () => {
@@ -32,6 +33,7 @@ export function startScheduler() {
     await runAgent('outreach', 'schedule', { limit: Math.min(25, a.dailyDiscoveryTarget) });
   });
   add(a.sequenceCron, 'follow_up', () => runAgent('follow_up', 'schedule'));
+  add('* * * * *', 'speed_to_lead', () => { if (getSettings().sla.enabled) checkSlas(); });
   add(a.stalledCron, 'daily', async () => {
     await runAgent('enrichment', 'schedule');
     await runAgent('intent', 'schedule');

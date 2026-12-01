@@ -45,6 +45,7 @@ function backdate(leadId, days, lead = 0) {
 export async function seedDemo() {
   if (!config.demo || one('SELECT 1 FROM territories')) return false;
   config.forceRules = true; // no API spend while seeding
+  config.slaPaused = true; // historical demo activity gets response clocks from backfillDemoSlas()
   const audit = config.websiteAudit; config.websiteAudit = false; // demo domains are fictional
   saveSetting('company', { ...getSettings().company, name: 'BuziAI Studio (demo)', senderName: 'Demo Sender', senderEmail: 'hello@demo.example', physicalAddress: '100 Demo Plaza, Suite 1, Raleigh, NC 27601 (demo)', website: 'https://demo.example', hqZip: '27610', bookingUrl: 'https://demo.example/book', competitorSubindustries: ['it_services', 'software'] });
   saveSetting('automation', { ...getSettings().automation, providers: ['demo'] });
@@ -91,7 +92,11 @@ export async function seedDemo() {
   }
   // Spread untouched discoveries over the last month so the trend chart reflects daily discovery.
   for (const { id } of all(`SELECT id FROM leads WHERE stage IN ('new','verified','enriched','qualified') AND NOT EXISTS (SELECT 1 FROM outreach o WHERE o.lead_id = leads.id AND o.status = 'sent') AND source = 'demo'`)) backdate(id, (id * 13) % 30);
-  // Inbound demo submissions (fictional people, .example domains), flagged demo afterwards.
+  backfillDemoSlas();
+  config.slaPaused = false;
+  // Demo: an approved acknowledgement template (simulated sends only — demo records are never emailed).
+  saveSetting('sla', { ...getSettings().sla, autoAck: { ...getSettings().sla.autoAck, enabled: true, approvedBy: admin.id, approvedByEmail: admin.email, approvedAt: new Date().toISOString() } });
+  // Inbound demo submissions (fictional people, .example domains) — these start live response clocks.
   const inbound = [
     ['consultation', { name: 'Sam Rivera', email: 'sam@tanager-dental.example', business: 'Tanager Family Dentistry', zip: '27610', industry: 'healthcare', interest: 'AI phone answering + online booking', timeline: 'This month', consent: true }],
     ['assessment', { name: 'Pat Kim', email: 'pat@ironbark-builders.example', business: 'Ironbark Builders', zip: '27529', industry: 'construction', interest: 'Lead follow-up automation', answers: { hasWebsite: true, mobileFriendly: false, onlineBooking: false, crm: false }, consent: true }],
@@ -99,7 +104,7 @@ export async function seedDemo() {
     ['booking', { name: 'Ari Chen', email: 'ari@saltmarsh-law.example', business: 'Saltmarsh Law Group', zip: '27601', industry: 'legal', interest: 'Client intake automation', meetingAt: new Date(Date.now() + 2 * DAY).toISOString().slice(0, 16), consent: true }]
   ];
   for (const [form, body] of inbound) {
-    const r = await submitInbound(form, body, { referrer: 'demo' });
+    const r = await submitInbound(form, body, { referrer: 'demo', isDemo: true });
     if (r.submissionId) {
       const lid = one('SELECT lead_id FROM inbound_submissions WHERE id = ?', r.submissionId).lead_id;
       if (lid) {
@@ -108,6 +113,7 @@ export async function seedDemo() {
         run('UPDATE contacts SET is_demo = 1, basis = \'demo\' WHERE business_id = (SELECT business_id FROM leads WHERE id = ?)', lid);
         run('UPDATE signals SET is_demo = 1 WHERE business_id = (SELECT business_id FROM leads WHERE id = ?)', lid);
         run('UPDATE activities SET is_demo = 1 WHERE lead_id = ?', lid);
+        run('UPDATE response_slas SET is_demo = 1 WHERE lead_id = ?', lid);
       }
     }
   }
@@ -125,4 +131,38 @@ export async function seedDemo() {
   insert('notifications', { type: 'info', title: 'Demo workspace ready', body: 'All businesses, signals and results here are synthetic demo data.' });
   config.forceRules = false; config.websiteAudit = audit;
   return true;
+}
+
+/**
+ * Response-time history for the synthetic demo leads. Response delays are generated from each
+ * lead's id (deterministic, independent of outcomes) so the speed-to-lead reports have data to
+ * show without implying a result the demo didn't produce.
+ */
+function backfillDemoSlas() {
+  const s = getSettings().sla;
+  const team = all(`SELECT id FROM users WHERE role IN ('rep','manager') ORDER BY id`);
+  const sigs = all(`SELECT sg.type, sg.title, sg.observed_at, sg.id AS signal_id, l.id AS lead_id, l.owner_id FROM signals sg JOIN leads l ON l.business_id = sg.business_id
+    WHERE l.is_demo = 1 AND sg.category IN ('verified_intent','engagement') ORDER BY sg.observed_at`);
+  const seen = new Set();
+  let i = 0;
+  for (const g of sigs) {
+    const target = s.targets[g.type];
+    if (target == null || seen.has(g.lead_id)) continue;
+    seen.add(g.lead_id);
+    const start = new Date(g.observed_at).getTime();
+    const due = start + target * 60e3;
+    const h = ((g.lead_id * 2654435761) % 1000) / 1000;
+    const mins = h < 0.16 ? 1 + (h / 0.16) * 4 : h < 0.38 ? 5 + ((h - 0.16) / 0.22) * 55 : h < 0.68 ? 60 + ((h - 0.38) / 0.3) * 420 : h < 0.88 ? 480 + ((h - 0.68) / 0.2) * 2400 : null;
+    const at = mins == null ? null : start + mins * 60e3;
+    const responded = at != null && at < Date.now();
+    const owner = g.owner_id || team[i++ % Math.max(1, team.length)]?.id || null;
+    if (owner && !g.owner_id) run('UPDATE leads SET owner_id = ? WHERE id = ?', owner, g.lead_id);
+    const status = responded ? (at <= due ? 'met' : 'missed') : due > Date.now() ? 'open' : Date.now() - start > 7 * DAY ? 'expired' : 'breached';
+    insert('response_slas', { lead_id: g.lead_id, signal_id: g.signal_id, signal_type: g.type, signal_title: g.title, owner_id: owner, target_minutes: target,
+      started_at: new Date(start).toISOString(), due_at: new Date(due).toISOString(), status, is_demo: 1,
+      first_response_at: responded ? new Date(at).toISOString() : null, response_ms: responded ? Math.round(at - start) : null,
+      response_channel: responded ? ['call', 'email', 'email', 'meeting'][g.lead_id % 4] : null, responder: responded ? 'demo' : null,
+      breached_at: !responded && due < Date.now() ? new Date(due).toISOString() : null });
+    if (responded) insert('activities', { lead_id: g.lead_id, type: 'response_logged', detail: 'Responded (synthetic demo history)', actor: 'demo', is_demo: 1, at: new Date(at).toISOString() });
+  }
 }

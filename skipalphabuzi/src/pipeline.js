@@ -1,5 +1,6 @@
 // 13-stage pipeline, event-driven auto-progression, stalled detection and forecasting.
 import { all, getSettings, insert, one, run, update, now } from './db.js';
+import { cancelSlas } from './sla.js';
 
 export const STAGES = [
   { key: 'new', label: 'Newly discovered', p: 0.01 },
@@ -45,6 +46,7 @@ export function applyEvent(leadId, event, { actor = 'system', detail = '' } = {}
   else if (lead.stage === 'nurture') move = ['engagement', 'positive_reply', 'inbound_intent', 'meeting_booked'].includes(event) && !lead.stage_locked;
   else move = !closed && !lead.stage_locked && idx(target) > idx(lead.stage);
   if (event === 'unsubscribed') update('leads', leadId, { suppressed: 1 });
+  if (event === 'unsubscribed' || event === 'declined') cancelSlas(leadId, event);
   if (!move) { logActivity(leadId, event, detail || 'Event recorded (no stage change)', actor, lead.is_demo); return lead.stage; }
   update('leads', leadId, { stage: target, stage_changed_at: now(), updated_at: now() });
   logActivity(leadId, 'stage_change', `${stageLabel(lead.stage)} → ${stageLabel(target)} (auto: ${event.replace(/_/g, ' ')})${detail ? ` — ${detail}` : ''}`, actor, lead.is_demo);
@@ -63,6 +65,7 @@ export function moveStage(leadId, stage, { actor, reason, value, lock = true } =
     lost_reason: stage === 'lost' ? reason : lead.lost_reason, closed_at: closing ? now() : null,
     value: value != null ? Number(value) : undefined
   });
+  if (closing) cancelSlas(leadId, `closed ${stage}`);
   logActivity(leadId, 'stage_change', `${stageLabel(lead.stage)} → ${stageLabel(stage)} (manual${reason ? `: ${reason}` : ''})`, actor || 'user', lead.is_demo);
   return one('SELECT * FROM leads WHERE id = ?', leadId);
 }

@@ -113,7 +113,7 @@ export function nextBestAction({ cls, intent, engage, needs, triggers, contactab
   if (['won', 'lost'].includes(stage)) return { action: 'none', text: stage === 'won' ? 'Customer — schedule a check-in and ask for a referral.' : 'Closed lost — revisit in long-term nurture.' };
   if (stage === 'meeting') return { action: 'prepare_meeting', text: 'Prepare discovery agenda from the profile; confirm the meeting 24h ahead.' };
   if (stage === 'proposal' || stage === 'negotiation') return { action: 'follow_up', text: 'Follow up on the proposal; address open objections.' };
-  if (intent.length) return { action: 'respond_now', text: `Respond within 24h to "${intent[0].title}" and offer a discovery call.` };
+  if (intent.length) return { action: 'respond_now', text: `Respond now to "${intent[0].title}" (response deadline running) and offer a discovery call.` };
   if (cls === 'warm' || engage.length) return { action: 'personal_follow_up', text: `Send a personal follow-up referencing ${engage[0]?.title.toLowerCase() || 'their engagement'} and propose a time to talk.` };
   if (contactability === 0) return { action: 'find_contact', text: 'Find a verified business contact route (website contact page or listed business email).' };
   if (needs.length || triggers.length) return { action: 'draft_outreach', text: `Draft personalized intro outreach about ${(triggers[0] || needs[0]).title.toLowerCase()} (needs approval).` };

@@ -120,6 +120,16 @@ CREATE TABLE IF NOT EXISTS inbound_submissions (
   id INTEGER PRIMARY KEY, form TEXT NOT NULL, payload TEXT NOT NULL, consent INTEGER NOT NULL DEFAULT 0,
   referrer TEXT, utm TEXT, lead_id INTEGER, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+CREATE TABLE IF NOT EXISTS response_slas (
+  id INTEGER PRIMARY KEY, lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  signal_id INTEGER, signal_type TEXT NOT NULL, signal_title TEXT, owner_id INTEGER REFERENCES users(id),
+  target_minutes REAL NOT NULL, started_at TEXT NOT NULL, due_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open', first_response_at TEXT, response_ms INTEGER, response_channel TEXT, responder TEXT,
+  breached_at TEXT, escalated_at TEXT, cancel_reason TEXT, is_demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_sla_status ON response_slas(status, due_at);
+CREATE INDEX IF NOT EXISTS ix_sla_lead ON response_slas(lead_id);
 CREATE TABLE IF NOT EXISTS pending_actions (
   id TEXT PRIMARY KEY, user_id INTEGER, action TEXT NOT NULL, params TEXT NOT NULL, summary TEXT,
   status TEXT NOT NULL DEFAULT 'pending', expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -132,6 +142,8 @@ export function openDb(file = path.join(config.dataDir, 'skipalphabuzi.db')) {
   db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // Additive migrations for databases created by earlier versions.
+  for (const sql of ['ALTER TABLE notifications ADD COLUMN user_id INTEGER']) { try { db.exec(sql); } catch { /* already applied */ } }
   return db;
 }
 export const getDb = () => db || openDb();
@@ -186,7 +198,19 @@ export const DEFAULT_SETTINGS = {
   pipeline: { stalledDays: { default: 10, proposal: 7, negotiation: 7, meeting: 3 } },
   notifications: { hotLead: true, engagement: true, stalled: true, dailyDigest: true },
   retention: { nonCustomerContactDays: 365, suppressionForever: true, inboundRawDays: 180 },
-  learning: { minSampleForAB: 30 }
+  learning: { minSampleForAB: 30 },
+  sla: {
+    enabled: true,
+    // Minutes to first human response, per signal type. Remove a type to stop timing it.
+    targets: { consultation_request: 5, appointment_booked: 15, inbound_form: 15, assessment_completed: 60, email_reply_positive: 60, email_reply_neutral: 240, recommendation_request: 240, procurement: 240, resource_download: 1440 },
+    businessHours: { enabled: false, start: 8, end: 18, days: [1, 2, 3, 4, 5] },
+    assignRoles: ['rep'],
+    autoAck: {
+      enabled: false, approvedBy: null, approvedByEmail: null, approvedAt: null,
+      subject: 'We got your request, {first_name}',
+      body: 'Hi {first_name},\n\nThanks for reaching out to {company} — we received your request for {business} and a real person will contact you shortly.\n\n{sender}'
+    }
+  }
 };
 export function getSettings() {
   const out = structuredClone(DEFAULT_SETTINGS);

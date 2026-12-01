@@ -115,7 +115,19 @@ CREATE INDEX ix_out_status ON outreach (status);
 CREATE TABLE suppression (email_hash text PRIMARY KEY, reason text NOT NULL, source text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE costs (id bigserial PRIMARY KEY, category text NOT NULL, amount numeric NOT NULL, note text, campaign_id bigint REFERENCES campaigns(id), is_demo boolean NOT NULL DEFAULT false, at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE agent_runs (id bigserial PRIMARY KEY, agent text NOT NULL, trigger text, input jsonb, summary jsonb, items int NOT NULL DEFAULT 0, status text NOT NULL, error text, is_demo boolean NOT NULL DEFAULT false, started_at timestamptz NOT NULL DEFAULT now(), ms int);
-CREATE TABLE notifications (id bigserial PRIMARY KEY, type text NOT NULL, title text NOT NULL, body text, lead_id bigint REFERENCES leads(id) ON DELETE CASCADE, read boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE notifications (id bigserial PRIMARY KEY, user_id bigint REFERENCES users(id) ON DELETE CASCADE, type text NOT NULL, title text NOT NULL, body text, lead_id bigint REFERENCES leads(id) ON DELETE CASCADE, read boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
+-- Speed-to-lead response deadlines (one open clock per lead).
+CREATE TABLE response_slas (
+  id bigserial PRIMARY KEY, lead_id bigint NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  signal_id bigint REFERENCES signals(id) ON DELETE SET NULL, signal_type text NOT NULL, signal_title text,
+  owner_id bigint REFERENCES users(id), target_minutes numeric NOT NULL, started_at timestamptz NOT NULL, due_at timestamptz NOT NULL,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','breached','met','missed','expired','cancelled')),
+  first_response_at timestamptz, response_ms bigint, response_channel text, responder text,
+  breached_at timestamptz, escalated_at timestamptz, cancel_reason text, is_demo boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_sla_status ON response_slas (status, due_at);
+CREATE UNIQUE INDEX ux_sla_one_open ON response_slas (lead_id) WHERE status IN ('open','breached');
 CREATE TABLE audit_log (id bigserial PRIMARY KEY, user_id bigint REFERENCES users(id), action text NOT NULL, entity text, entity_id text, detail jsonb, ip inet, at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE inbound_submissions (id bigserial PRIMARY KEY, form text NOT NULL, payload jsonb NOT NULL, consent boolean NOT NULL DEFAULT false, referrer text, utm jsonb, lead_id bigint REFERENCES leads(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE pending_actions (id text PRIMARY KEY, user_id bigint REFERENCES users(id), action text NOT NULL, params jsonb NOT NULL, summary text, status text NOT NULL DEFAULT 'pending', expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());

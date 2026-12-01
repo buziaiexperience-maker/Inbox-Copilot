@@ -12,6 +12,7 @@ import { draftOutreach, runSequences } from './outreach.js';
 import { recordSignal } from './signals.js';
 import { gridClusters } from './geo.js';
 import { insights, abResults } from './learning.js';
+import { markResponded } from './sla.js';
 
 export async function agentRun(agent, trigger, input, fn) {
   const t0 = Date.now();
@@ -139,7 +140,11 @@ export const runAgent = (name, trigger = 'manual', input = {}) => {
 export function bookMeeting(leadId, { at, actor = 'user', source = 'manual' }) {
   const lead = one('SELECT * FROM leads WHERE id = ?', leadId);
   if (!lead) throw new Error('Lead not found');
-  recordSignal(lead.business_id, { type: 'appointment_booked', title: `Discovery meeting booked for ${String(at).slice(0, 16).replace('T', ' ')}`, source, verification: 'verified', isDemo: lead.is_demo, observedAt: now() });
+  // Booked by the prospect (form/calendar) → starts a confirm-the-booking clock.
+  // Booked by our team → that *is* a response, so it stops any running clock instead.
+  const byProspect = ['prospect', 'calendar'].includes(actor);
+  if (!byProspect) markResponded(leadId, { channel: 'meeting', actor });
+  recordSignal(lead.business_id, { type: 'appointment_booked', title: `Discovery meeting booked for ${String(at).slice(0, 16).replace('T', ' ')}`, source, verification: 'verified', isDemo: lead.is_demo, observedAt: now(), startSla: byProspect });
   applyEvent(leadId, 'meeting_booked', { actor, detail: at });
   insert('tasks', { lead_id: leadId, title: 'Prepare discovery meeting agenda', due_at: at });
   logActivity(leadId, 'meeting_booked', `Meeting on ${at}`, actor, lead.is_demo);

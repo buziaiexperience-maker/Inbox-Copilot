@@ -6,6 +6,7 @@
 //   inferred_need   – our own inference from public evidence (outdated website, no booking).
 // Only verified_intent and engagement can make a lead warm or hot (see scoring.js).
 import { all, insert, one, run } from './db.js';
+import { startSla } from './sla.js';
 
 export const SIGNAL_TYPES = {
   // verified intent
@@ -68,6 +69,8 @@ export function recordSignal(businessId, s) {
     return { id: existing.id, created: false };
   }
   const id = insert('signals', { business_id: businessId, type: s.type, category: t.category, title, ...row, is_demo: s.isDemo ? 1 : 0 });
+  // Fresh intent/engagement starts a speed-to-lead response clock (see sla.js).
+  if (s.startSla !== false && ['verified_intent', 'engagement'].includes(t.category)) startSla(businessId, { ...s, title, observedAt: row.observed_at }, id);
   return { id, created: true, category: t.category };
 }
 
