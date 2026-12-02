@@ -6,6 +6,7 @@ import { openDb, one, run } from './db.js';
 import { createApp } from './app.js';
 import { ensureAdmin, ensureDefaults, seedDemo } from './seed.js';
 import { startScheduler } from './scheduler.js';
+import { backfillStageHistory } from './revenue.js';
 
 // Demo mode: start from the snapshot built at image-build time (see src/build-demo.js) when present.
 const DB_FILE = path.join(config.dataDir, 'skipalphabuzi.db');
@@ -19,6 +20,7 @@ if (config.demo && !fs.existsSync(DB_FILE) && fs.existsSync(path.join(TEMPLATE, 
 
 openDb();
 if (fromSnapshot) shiftDemoDates();
+backfillStageHistory();
 const created = ensureAdmin();
 ensureDefaults();
 const app = createApp();
@@ -70,6 +72,7 @@ function shiftDemoDates() {
     tasks: ['due_at', 'done_at', 'created_at'], outreach: ['created_at', 'approved_at', 'sent_at', 'response_at', 'delivered_at', 'bounced_at', 'complained_at'], costs: ['at'],
     agent_runs: ['started_at'], notifications: ['created_at'], inbound_submissions: ['created_at'], territories: ['created_at', 'last_run_at'],
     campaigns: ['created_at'], icps: ['created_at'], users: ['created_at'], audit_log: ['at'],
+    stage_history: ['at'], score_snapshots: ['created_at'],
     response_slas: ['started_at', 'due_at', 'first_response_at', 'breached_at', 'escalated_at', 'created_at']
   };
   for (const [table, cols] of Object.entries(COLS).filter(([, c]) => c.length))

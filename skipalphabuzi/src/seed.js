@@ -40,6 +40,14 @@ function backdate(leadId, days, lead = 0) {
   run(`UPDATE activities SET ${iso('at')} WHERE lead_id = ?`, leadId);
   run(`UPDATE outreach SET ${iso('created_at')}, ${iso('sent_at')}, ${iso('approved_at')}, ${iso('response_at')} WHERE lead_id = ?`, leadId);
   run(`UPDATE signals SET ${iso('observed_at')} WHERE business_id = (SELECT business_id FROM leads WHERE id = ?) AND category IN ('engagement','verified_intent') AND source = 'Demo data generator'`, leadId);
+  // Discovery → qualification happened when the lead was created; later stages happened later.
+  run(`UPDATE stage_history SET ${iso('at', days + lead)} WHERE lead_id = ? AND to_stage IN ('new','verified','enriched','qualified')`, leadId);
+  // Space later stages out so stage durations and sales cycles look like real deals (synthetic).
+  const OFFSET = { outreach: 0, warm: 2, engaged: 3, nurture: 3, meeting: 5, proposal: 9, negotiation: 12, won: 15, lost: 15 };
+  for (const [stage, off] of Object.entries(OFFSET)) run(`UPDATE stage_history SET ${iso('at', Math.max(1, days - off))} WHERE lead_id = ? AND to_stage = ?`, leadId, stage);
+  run(`UPDATE leads SET closed_at = (SELECT MAX(at) FROM stage_history h WHERE h.lead_id = leads.id AND h.to_stage IN ('won','lost')) WHERE id = ? AND closed_at IS NOT NULL`, leadId);
+  run(`UPDATE score_snapshots SET ${iso('created_at', days + lead)} WHERE lead_id = ? AND event = 'qualified'`, leadId);
+  run(`UPDATE score_snapshots SET ${iso('created_at')} WHERE lead_id = ? AND event <> 'qualified'`, leadId);
 }
 
 /** Synthetic demo history. Deterministic so screenshots and tests are stable. */
@@ -85,10 +93,13 @@ export async function seedDemo() {
       if (fate < 6 && k % 4 !== 3) {
         moveStage(id, 'proposal', { actor: 'demo', lock: false });
         if (fate < 3) moveStage(id, 'won', { actor: 'demo', value: 3500 + ((k * 911) % 9000) });
-        else if (fate < 4) moveStage(id, 'lost', { actor: 'demo', reason: 'Chose a cheaper option' });
+        else if (fate < 4) moveStage(id, 'lost', { actor: 'demo', reasonCode: ['price', 'competitor', 'timing', 'bad_fit', 'no_decision'][k % 5] });
         else if (fate < 5) moveStage(id, 'negotiation', { actor: 'demo', lock: false });
       }
     }
+    // Long-silent or undecided deals get closed out, as a sales team would (synthetic outcomes).
+    if (days >= 30 && !outcome && k % 2 === 0) moveStage(id, 'lost', { actor: 'demo', reasonCode: 'no_response' });
+    if (days >= 30 && outcome === 'neutral' && k % 3 !== 0) moveStage(id, 'lost', { actor: 'demo', reasonCode: k % 2 ? 'no_decision' : 'timing' });
     backdate(id, days, 4 + ((k * 17) % 25));
   }
   // Spread untouched discoveries over the last month so the trend chart reflects daily discovery.
@@ -119,7 +130,7 @@ export async function seedDemo() {
     }
   }
   for (let d = 0; d < 9; d++) {
-    insert('costs', { category: 'data_provider', amount: 18.5, note: 'Data enrichment credits (demo)', is_demo: 1, at: new Date(Date.now() - d * 7 * DAY).toISOString() });
+    insert('costs', { category: 'data_provider', source: 'demo', amount: 18.5, note: 'Data enrichment credits (demo)', is_demo: 1, at: new Date(Date.now() - d * 7 * DAY).toISOString() });
     insert('costs', { category: 'email_platform', amount: 20, note: 'Email sending plan (demo)', is_demo: 1, at: new Date(Date.now() - d * 7 * DAY).toISOString() });
     insert('costs', { category: 'ai', amount: 6.2, note: 'AI model usage (demo)', is_demo: 1, at: new Date(Date.now() - d * 7 * DAY).toISOString() });
   }

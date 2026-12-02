@@ -24,7 +24,8 @@ const ICON = {
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'
+  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  dollar: '<path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
 
@@ -109,7 +110,7 @@ function columnChart(points, { h = 150, key = 'discovered' } = {}) {
 
 // ---------- shell ----------
 const ROUTES = [
-  ['dashboard', 'Dashboard', 'dash'], ['speed', 'Speed to lead', 'clock'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['map', 'Geo intelligence', 'map'],
+  ['dashboard', 'Dashboard', 'dash'], ['speed', 'Speed to lead', 'clock'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['revenue', 'Revenue', 'dollar'], ['map', 'Geo intelligence', 'map'],
   ['outreach', 'Outreach', 'mail'], ['health', 'Deliverability', 'shield'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['settings', 'Settings', 'gear']
 ];
 function renderShell() {
@@ -220,6 +221,91 @@ VIEWS.dashboard = async (page) => {
   bindLeadLinks(page);
 };
 function bindLeadLinks(root) { $$('[data-lead]', root).forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); openLead(el.dataset.lead); })); }
+
+// ---------- lost-reason dialog ----------
+/** Resolves to { reasonCode, reason } or null if cancelled. */
+function askLostReason(name) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'dlg';
+    d.innerHTML = `<form method="dialog" class="stack"><h2>Why was ${esc(name)} lost?</h2><p class="tiny muted">Standard reasons feed the Revenue reports and targeting.</p>
+      <div class="stack">${Object.entries(state.meta.lostReasons).map(([k, v], i) => `<label class="row"><input type="radio" name="code" value="${k}" ${i === 0 ? 'required' : ''}> ${esc(v)}</label>`).join('')}</div>
+      <label class="f">Note (optional)<input type="text" name="note" maxlength="200" placeholder="e.g. went with a cheaper local agency"></label>
+      <div class="row"><button class="btn primary" value="ok">Close as lost</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div></form>`;
+    document.body.appendChild(d);
+    d.addEventListener('close', () => {
+      const f = new FormData(d.querySelector('form'));
+      const ok = d.returnValue === 'ok' && f.get('code');
+      d.remove();
+      resolve(ok ? { reasonCode: f.get('code'), reason: (f.get('note') || '').trim() || undefined } : null);
+    });
+    d.showModal();
+  });
+}
+
+// ---------- closed-loop revenue ----------
+const CAL = { good: ['ok', 'Scores predict wins'], fair: ['neutral', 'Scores predict wins somewhat'], weak: ['err', 'Scores barely predict wins'], inverted: ['err', 'Score bands are out of order'], insufficient: ['neutral', 'Not enough closed deals yet'] };
+VIEWS.revenue = async (page) => {
+  const demo = state.filters.demo || '';
+  const dim = state.revDim ||= 'source';
+  const bands = state.revBands ||= 'decile';
+  const flowBy = state.revFlow || '';
+  const [by, value] = flowBy ? flowBy.split(':') : [null, null];
+  const [r, flow, team] = await Promise.all([api(`/api/revenue?demo=${demo}&dimension=${dim}&bands=${bands}`), api(`/api/revenue/flow?demo=${demo}${by ? `&by=${by}&value=${encodeURIComponent(value)}` : ''}`), api('/api/team')]);
+  const t = r.attribution.totals, c = r.calibration, m = r.model, lr = r.lostReasons;
+  const [ccls, clabel] = CAL[c.status];
+  const maxBand = Math.max(1, ...c.bands.map((b) => b.closed));
+  page.innerHTML = `${demoBanner(r.attribution.includesDemo || c.includesDemo)}
+  <div class="page-head"><div><h1>Revenue</h1><p>Where revenue comes from, why deals are lost, where they stall, and whether lead scores actually predict wins.</p></div><div class="right row">${demoFilter()}</div></div>
+  <div class="kpis">
+    ${kpiCard('Revenue won', money(t.revenue), `${fmt(t.won)} deals · ${pct(t.winRate)} win rate`, 'hero')}
+    ${kpiCard('Average deal', money(t.avgDeal), `${fmt(t.closed)} closed deals`)}
+    ${kpiCard('Cost per won deal', money(t.costPerWon), t.cost == null ? 'Log costs to compute' : `${money(t.cost)} total cost`)}
+    ${kpiCard('Revenue per lead discovered', money(t.revenuePerLead), `${fmt(t.leads)} leads`)}
+    ${kpiCard('Median sales cycle', t.medianCycleDays == null ? '—' : `${t.medianCycleDays} days`, 'Discovered → won')}
+    ${kpiCard('Score accuracy', c.auc == null ? '—' : c.auc.toFixed(2), '0.5 = coin flip · 0.7+ good')}
+  </div>
+  <div class="bento" style="margin-top:14px">
+    <div class="card span-12"><header><h2>Does the lead score predict wins?</h2><span class="badge ${ccls}">${clabel}</span>
+      <div class="seg right" id="bandseg"><button data-b="decile" class="${bands === 'decile' ? 'on' : ''}">10-point bands</button><button data-b="class" class="${bands === 'class' ? 'on' : ''}">Hot / warm / cold</button></div></header>
+      <div class="callout ${c.status === 'good' ? '' : c.status === 'fair' || c.status === 'insufficient' ? 'warn' : 'err'} tiny">${esc(c.message)}</div>
+      <div class="tbl-wrap" style="margin-top:10px"><table><tr><th>Score at qualification</th><th class="n">Leads</th><th class="n">Reached a meeting</th><th class="n">Closed</th><th>Win rate (of closed)</th><th class="n">Revenue</th></tr>
+      ${c.bands.filter((b) => b.leads || bands === 'class').map((b) => `<tr><td>${esc(b.label)}</td><td class="n">${b.leads}</td><td class="n">${pct(b.meetingRate)}</td><td class="n">${b.closed}</td>
+        <td><div class="hbar" style="grid-template-columns:1fr auto;padding:0"><div class="track"><div class="fill" style="width:${b.winRate || 0}%;opacity:${b.enough ? 1 : 0.4}"></div></div><div class="val">${b.closed ? pct(b.winRate) : '—'}${b.closed && !b.enough ? ' *' : ''}</div></div></td><td class="n">${money(b.revenue)}</td></tr>`).join('')}</table></div>
+      <p class="tiny muted">Uses the score each lead had <b>when it qualified</b>, before any replies or meetings, so the check is fair. ${c.missingSnapshot ? `${c.missingSnapshot} closed deals have no recorded qualification score and are left out. ` : ''}* fewer than the minimum closed deals in that band.${r.demoMode ? ' Demo outcomes are generated independently of scores, so the demo shows roughly what an uncalibrated score looks like.' : ''}</p></div>
+    <div class="card span-8"><header><h2>Where revenue comes from</h2><select id="dimsel" class="right" aria-label="Group by">${Object.entries(r.dimensions).map(([k, v]) => `<option value="${k}" ${k === dim ? 'selected' : ''}>By ${esc(v.toLowerCase())}</option>`).join('')}</select></header>
+      <div class="tbl-wrap"><table><tr><th>${esc(r.attribution.label)}</th><th class="n">Leads</th><th class="n">Won</th><th class="n">Lost</th><th class="n">Win rate</th><th class="n">Revenue</th><th class="n">Avg deal</th><th class="n">Rev / lead</th><th class="n">Cost / won</th><th class="n">Cycle</th></tr>
+      ${r.attribution.rows.map((x) => `<tr><td>${esc(x.key)}</td><td class="n">${x.leads}</td><td class="n">${x.won}</td><td class="n">${x.lost}</td><td class="n">${pct(x.winRate)}</td><td class="n">${money(x.revenue)}</td><td class="n">${money(x.avgDeal)}</td><td class="n">${money(x.revenuePerLead)}</td><td class="n">${money(x.costPerWon)}</td><td class="n">${x.medianCycleDays == null ? '—' : `${x.medianCycleDays}d`}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No data</td></tr>'}</table></div>
+      <p class="tiny muted">${esc(r.attribution.costNote)} Campaign and variant use the first message sent.</p></div>
+    <div class="card span-4"><header><h2>Why deals are lost</h2><span class="sub">${lr.total} deals</span></header>
+      ${lr.byReason.length ? hbars(lr.byReason.map((x) => ({ label: x.label, value: x.count, share: x.share, top: x.topIndustries })), { tipf: (x) => `${x.label}: ${x.value} (${x.share}%)${x.top.length ? ` · most in ${x.top.map(([k, v]) => `${k} (${v})`).join(', ')}` : ''}` }) : '<div class="empty">No lost deals yet</div>'}
+      ${lr.recommendation ? `<div class="callout tiny" style="margin-top:10px"><b>Suggestion:</b> ${esc(lr.recommendation)}</div>` : ''}
+      ${lr.uncategorized ? `<p class="tiny muted">${lr.uncategorized} older lost deals have only a free-text reason (counted as Other).</p>` : ''}</div>
+    <div class="card span-12"><header><h2>Where deals stall</h2><span class="sub">${flow.leads} leads</span>
+      <select id="flowsel" class="right" aria-label="Filter"><option value="">Everyone</option>${team.map((u) => `<option value="owner:${u.id}" ${flowBy === `owner:${u.id}` ? 'selected' : ''}>Owner: ${esc(u.name || u.email)}</option>`).join('')}${state.meta.industries.map((i) => `<option value="industry:${i.key}" ${flowBy === `industry:${i.key}` ? 'selected' : ''}>Industry: ${esc(i.label)}</option>`).join('')}</select></header>
+      ${flow.bottleneck ? `<div class="callout warn tiny">Biggest drop-off: <b>${esc(stageLabel(flow.bottleneck.stage))}</b> — only ${flow.bottleneck.advanceRate}% move on (median ${flow.bottleneck.medianDays ?? '—'} days there).</div>` : ''}
+      <div class="tbl-wrap" style="margin-top:10px"><table><tr><th>Stage</th><th class="n">Entered</th><th>Moved on</th><th class="n">Median days in stage</th><th class="n">There now</th></tr>
+      ${flow.stages.filter((x) => x.entered).map((x) => `<tr ${flow.bottleneck?.stage === x.stage ? 'style="background:color-mix(in srgb, var(--warn) 10%, transparent)"' : ''}><td>${esc(stageLabel(x.stage))}</td><td class="n">${x.entered}</td>
+        <td><div class="hbar" style="grid-template-columns:1fr auto;padding:0"><div class="track"><div class="fill" style="width:${x.advanceRate || 0}%"></div></div><div class="val">${pct(x.advanceRate)}</div></div></td><td class="n">${x.medianDays ?? '—'}</td><td class="n">${x.current}</td></tr>`).join('')}</table></div>
+      <div class="bento" style="margin-top:12px">
+        <div class="span-6"><h3>By owner</h3><table><tr><th>Owner</th><th class="n">Leads</th><th class="n">Meeting rate</th><th class="n">Win rate</th></tr>${flow.byOwner.map((o) => `<tr><td>${esc(o.label)}</td><td class="n">${o.leads}</td><td class="n">${pct(o.meetingRate)}</td><td class="n">${pct(o.winRate)}</td></tr>`).join('')}</table></div>
+        <div class="span-6"><h3>By industry</h3><table><tr><th>Industry</th><th class="n">Leads</th><th class="n">Meeting rate</th><th class="n">Win rate</th></tr>${flow.byIndustry.slice(0, 8).map((o) => `<tr><td>${esc(state.meta.industries.find((i) => i.key === o.label)?.label || o.label)}</td><td class="n">${o.leads}</td><td class="n">${pct(o.meetingRate)}</td><td class="n">${pct(o.winRate)}</td></tr>`).join('')}</table></div>
+      </div></div>
+    <div class="card span-12"><header><h2>Scoring trained on your own deals</h2></header>
+      <p class="tiny">Once there are enough closed deals, the app can learn which factors actually predicted your wins and suggest new scoring weights. It only recommends them if they rank deals it didn't train on better than the current weights.</p>
+      <div class="row" style="margin:8px 0"><div class="track grow" style="height:10px;background:var(--surface-2);border-radius:5px;overflow:hidden"><div style="height:100%;width:${Math.min(100, (m.closedWithSnapshots / m.required) * 100)}%;background:var(--accent)"></div></div><span class="tiny num">${m.closedWithSnapshots} / ${m.required} closed live deals</span></div>
+      ${can('manager') ? `<button class="btn sm" id="train" ${m.ready ? '' : 'disabled'}>Train on closed deals</button>` : ''} ${m.ready ? '' : '<span class="tiny muted">Available once the target is reached (demo deals never count).</span>'}
+      ${m.lastModel ? `<div style="margin-top:12px"><div class="callout ${m.lastModel.recommend ? '' : 'warn'} tiny">${esc(m.lastModel.note)} Accuracy on held-out deals: current ${m.lastModel.currentAuc ?? '—'} → learned ${m.lastModel.learnedAuc ?? '—'} (trained on ${m.lastModel.trainedOn}, tested on ${m.lastModel.holdout}, ${ago(m.lastModel.trainedAt)}).</div>
+        ${m.lastModel.weights ? `<table style="margin-top:8px"><tr><th>Factor</th><th class="n">Current weight</th><th class="n">Learned weight</th></tr>${Object.keys(m.lastModel.weights).map((k) => `<tr><td>${esc(k)}</td><td class="n">${m.lastModel.currentWeights[k]}</td><td class="n"><b>${m.lastModel.weights[k]}</b></td></tr>`).join('')}</table>` : ''}
+        ${can('admin') && m.lastModel.recommend ? '<button class="btn sm primary" id="applymodel" style="margin-top:8px">Apply learned weights & re-score all leads</button>' : ''}</div>` : ''}</div>
+  </div>`;
+  bindDemoSeg(() => VIEWS.revenue(page));
+  $('#dimsel').onchange = (e) => { state.revDim = e.target.value; VIEWS.revenue(page); };
+  $('#flowsel').onchange = (e) => { state.revFlow = e.target.value; VIEWS.revenue(page); };
+  $$('#bandseg button').forEach((b) => (b.onclick = () => { state.revBands = b.dataset.b; VIEWS.revenue(page); }));
+  const tr = $('#train'); if (tr) tr.onclick = guard(async () => { tr.disabled = true; tr.textContent = 'Training…'; await post('/api/revenue/model/train'); VIEWS.revenue(page); });
+  const ap = $('#applymodel'); if (ap) ap.onclick = guard(async () => { if (!confirm('Replace the scoring weights with the learned ones and re-score every lead?')) return; await post('/api/revenue/model/apply'); toast('Learned weights applied; all leads re-scored'); VIEWS.revenue(page); });
+};
 
 // ---------- deliverability helpers ----------
 const VERIFY = { valid: ['ok', 'Verified'], risky: ['neutral', 'Risky'], invalid: ['err', 'Invalid'], unknown: ['neutral', 'Not checked'], unverified: ['neutral', 'Unverified'] };
@@ -425,10 +511,10 @@ async function openLead(id) {
   const reopen = () => openLead(id);
   const st = $('#dstage');
   st.onchange = guard(async () => {
-    const stage = st.value; let reason, value;
-    if (stage === 'lost') { reason = prompt('Why was this lost? (required — it trains the learning loop)'); if (!reason) { st.value = l.stage; return; } }
+    const stage = st.value; let lost = {}, value;
+    if (stage === 'lost') { lost = await askLostReason(b.name); if (!lost) { st.value = l.stage; return; } }
     if (stage === 'won') { value = prompt('Deal value (USD)?', l.value || ''); }
-    await post(`/api/leads/${id}/stage`, { stage, reason, value: value ? Number(value) : undefined }); toast(`Moved to ${stageLabel(stage)}`); reopen(); refreshBehind();
+    await post(`/api/leads/${id}/stage`, { stage, ...lost, value: value ? Number(value) : undefined }); toast(`Moved to ${stageLabel(stage)}`); reopen(); refreshBehind();
   });
   bindRespond(dr, () => { reopen(); refreshBehind(); });
   tickClocks();
@@ -543,10 +629,10 @@ VIEWS.pipeline = async (page) => {
     col.addEventListener('drop', guard(async (e) => {
       e.preventDefault(); col.classList.remove('drop');
       if (!dragId) return;
-      const stage = col.dataset.stage; let reason, value;
-      if (stage === 'lost') { reason = prompt('Why was this lost? (required)'); if (!reason) return; }
+      const stage = col.dataset.stage; let lost = {}, value;
+      if (stage === 'lost') { lost = await askLostReason($(`.kcard[data-id="${dragId}"] .nm`, page)?.textContent || 'this deal'); if (!lost) return; }
       if (stage === 'won') { value = prompt('Deal value (USD)?'); }
-      await post(`/api/leads/${dragId}/stage`, { stage, reason, value: value ? Number(value) : undefined });
+      await post(`/api/leads/${dragId}/stage`, { stage, ...lost, value: value ? Number(value) : undefined });
       toast(`Moved to ${stageLabel(stage)}`); VIEWS.pipeline(page);
     }));
   });
@@ -770,7 +856,7 @@ VIEWS.settings = async (page) => {
 };
 
 // ---------- assistant ----------
-const SUGGEST = ['Find healthcare businesses within 25 miles of ZIP code 27610', 'Identify 50 construction companies with outdated websites', 'Show businesses that recently opened within my territory', 'Identify my highest-priority warm leads', 'Find businesses that may benefit from AI automation', 'Generate personalized outreach for qualified prospects', 'Show which industries have the highest conversion rates', 'Identify opportunities that require immediate follow-up', 'Recommend the next best action for each opportunity', 'Create a weekly sales performance report'];
+const SUGGEST = ['Find healthcare businesses within 25 miles of ZIP code 27610', 'Identify 50 construction companies with outdated websites', 'Show businesses that recently opened within my territory', 'Identify my highest-priority warm leads', 'Find businesses that may benefit from AI automation', 'Generate personalized outreach for qualified prospects', 'Show which industries have the highest conversion rates', 'Identify opportunities that require immediate follow-up', 'Recommend the next best action for each opportunity', 'Create a weekly sales performance report', 'Why are we losing deals?', 'Where do deals stall?', 'Show revenue by source', 'Are our lead scores accurate?'];
 function renderAssistant() {
   const a = $('#asst');
   a.innerHTML = `<header><div class="logo" style="width:26px;height:26px;font-size:12px">✦</div><b>Sales assistant</b><span class="tiny muted">${state.meta.ai ? 'Claude' : 'rules mode'}</span><button class="icon-btn right" id="aclose" aria-label="Close assistant">${icon('x')}</button></header>

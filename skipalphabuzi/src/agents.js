@@ -1,7 +1,7 @@
 // Agent orchestrator. Each specialized agent has one responsibility, runs on a schedule or
 // on demand, and logs every run (items, duration, errors) for the "AI agent performance" view.
 // Agents never send messages: outreach agents only draft into the approval queue.
-import { all, getSettings, insert, J, one, now, update } from './db.js';
+import { all, getSettings, insert, J, one, now, update, saveSetting } from './db.js';
 import { config } from './config.js';
 import { discover } from './discovery.js';
 import { classify } from './industries.js';
@@ -15,6 +15,7 @@ import { insights, abResults } from './learning.js';
 import { markResponded } from './sla.js';
 import { verifyStaleContacts, checkCircuit } from './deliverability.js';
 import { qualityReport } from './dataquality.js';
+import { calibration } from './revenue.js';
 
 export async function agentRun(agent, trigger, input, fn) {
   const t0 = Date.now();
@@ -137,7 +138,17 @@ export const AGENTS = {
   },
   conversion: {
     label: 'Conversion optimization', does: 'Learns from wins, losses and replies; reports A/B winners and targeting insights.',
-    run: async () => { const i = insights(); return { items: i.length, insights: i, ab: abResults().length }; }
+    run: async () => {
+      const i = insights();
+      // Alert managers (at most weekly) when scores stop separating wins from losses.
+      const cal = calibration({ demo: 'exclude' });
+      const s = getSettings();
+      if (['inverted', 'weak'].includes(cal.status) && (!s.revenue.lastAlertAt || Date.now() - new Date(s.revenue.lastAlertAt).getTime() > 7 * 86400e3)) {
+        for (const u of all(`SELECT id FROM users WHERE role IN ('admin','manager')`)) insert('notifications', { type: 'calibration', title: 'Lead scores are not predicting wins well', body: cal.message, user_id: u.id });
+        saveSetting('revenue', { ...s.revenue, lastAlertAt: now() });
+      }
+      return { items: i.length, insights: i, ab: abResults().length, calibration: cal.status };
+    }
   }
 };
 

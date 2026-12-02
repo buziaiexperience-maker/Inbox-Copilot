@@ -130,6 +130,18 @@ CREATE TABLE IF NOT EXISTS response_slas (
 );
 CREATE INDEX IF NOT EXISTS ix_sla_status ON response_slas(status, due_at);
 CREATE INDEX IF NOT EXISTS ix_sla_lead ON response_slas(lead_id);
+CREATE TABLE IF NOT EXISTS stage_history (
+  id INTEGER PRIMARY KEY, lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  from_stage TEXT, to_stage TEXT NOT NULL, actor TEXT, auto INTEGER NOT NULL DEFAULT 0, is_demo INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_hist_lead ON stage_history(lead_id, at);
+CREATE TABLE IF NOT EXISTS score_snapshots (
+  id INTEGER PRIMARY KEY, lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  event TEXT NOT NULL, score INTEGER NOT NULL, class TEXT NOT NULL, factors TEXT NOT NULL DEFAULT '{}', is_demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS ix_snap_lead ON score_snapshots(lead_id);
 CREATE TABLE IF NOT EXISTS pending_actions (
   id TEXT PRIMARY KEY, user_id INTEGER, action TEXT NOT NULL, params TEXT NOT NULL, summary TEXT,
   status TEXT NOT NULL DEFAULT 'pending', expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -150,7 +162,8 @@ export function openDb(file = path.join(config.dataDir, 'skipalphabuzi.db')) {
     'ALTER TABLE outreach ADD COLUMN delivery_status TEXT', 'ALTER TABLE outreach ADD COLUMN delivered_at TEXT', 'ALTER TABLE outreach ADD COLUMN bounce_type TEXT',
     'ALTER TABLE outreach ADD COLUMN bounced_at TEXT', 'ALTER TABLE outreach ADD COLUMN complained_at TEXT',
     "ALTER TABLE businesses ADD COLUMN status TEXT NOT NULL DEFAULT 'active'", 'ALTER TABLE businesses ADD COLUMN status_reason TEXT', 'ALTER TABLE businesses ADD COLUMN quality_score INTEGER',
-    'CREATE INDEX IF NOT EXISTS ix_out_provider ON outreach(provider_ref)'
+    'CREATE INDEX IF NOT EXISTS ix_out_provider ON outreach(provider_ref)',
+    'ALTER TABLE leads ADD COLUMN lost_reason_code TEXT', 'ALTER TABLE costs ADD COLUMN source TEXT'
   ]) { try { db.exec(sql); } catch { /* already applied */ } }
   return db;
 }
@@ -207,6 +220,10 @@ export const DEFAULT_SETTINGS = {
   notifications: { hotLead: true, engagement: true, stalled: true, dailyDigest: true },
   retention: { nonCustomerContactDays: 365, suppressionForever: true, inboundRawDays: 180 },
   learning: { minSampleForAB: 30 },
+  revenue: {
+    // Calibration needs enough closed deals to mean anything; the learned model needs more.
+    minClosedForCalibration: 20, minBandSample: 5, minClosedForModel: 200, lastModel: null, lastAlertAt: null
+  },
   deliverability: {
     verifyBeforeApproval: true, reverifyDays: 90,
     // Automatic pause (circuit breaker) over real sends in a rolling window

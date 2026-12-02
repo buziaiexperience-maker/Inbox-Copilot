@@ -16,6 +16,7 @@ import { dashboard } from './analytics.js';
 import { stalledLeads, moveStage, STAGE_KEYS } from './pipeline.js';
 import { insights } from './learning.js';
 import { checkSlas } from './sla.js';
+import { attribution, calibration, lostReasons, stageFlow, DIMENSIONS } from './revenue.js';
 
 const NEED_GROUPS = {
   outdated_website: ['website_outdated', 'website_not_mobile', 'website_no_https', 'outdated_tech', 'website_slow', 'website_missing'],
@@ -127,7 +128,11 @@ const TOOLS = [
   { name: 'followups_needed', description: 'Opportunities requiring immediate follow-up.', input_schema: { type: 'object', properties: {} } },
   { name: 'next_best_actions', description: 'Recommended next action for top opportunities.', input_schema: { type: 'object', properties: { limit: { type: 'number' } } } },
   { name: 'weekly_report', description: 'Weekly sales performance report.', input_schema: { type: 'object', properties: {} } },
-  { name: 'pending_approvals', description: 'Outreach drafts waiting for approval.', input_schema: { type: 'object', properties: {} } }
+  { name: 'pending_approvals', description: 'Outreach drafts waiting for approval.', input_schema: { type: 'object', properties: {} } },
+  { name: 'revenue_attribution', description: 'Revenue, wins, win rate and cost per won deal grouped by a dimension.', input_schema: { type: 'object', properties: { dimension: { type: 'string', enum: Object.keys(DIMENSIONS) } } } },
+  { name: 'score_calibration', description: 'How well lead scores at qualification predicted wins (accuracy, win rate per score band).', input_schema: { type: 'object', properties: {} } },
+  { name: 'lost_reasons', description: 'Why deals were lost, with counts and a recommendation.', input_schema: { type: 'object', properties: {} } },
+  { name: 'stage_flow', description: 'Stage-to-stage conversion and time in stage; identifies where deals stall.', input_schema: { type: 'object', properties: {} } }
 ];
 
 function execFor(user, collected) {
@@ -158,6 +163,10 @@ function execFor(user, collected) {
       case 'followups_needed': r = followupsNeeded(); collected.push({ type: 'followups', title: 'Needs follow-up', data: r }); return r;
       case 'next_best_actions': r = nextBestActions(input.limit); collected.push({ type: 'table', title: 'Next best actions', data: r }); return r;
       case 'weekly_report': r = weeklyReport(); collected.push({ type: 'report', title: 'Weekly sales report', data: r }); return r;
+      case 'revenue_attribution': { r = attribution({ dimension: input.dimension || 'source' }); const rows = r.rows.slice(0, 12).map((x) => ({ [r.label]: x.key, leads: x.leads, won: x.won, winRate: x.winRate, revenue: x.revenue, costPerWon: x.costPerWon })); collected.push({ type: 'table', title: `Revenue by ${r.label.toLowerCase()}`, data: rows }); return { totals: r.totals, rows }; }
+      case 'score_calibration': { r = calibration({ bands: 'decile' }); collected.push({ type: 'table', title: `Score accuracy: ${r.message}`, data: r.bands.filter((b) => b.leads).map((b) => ({ score: b.label, leads: b.leads, closed: b.closed, winRate: b.winRate, meetingRate: b.meetingRate })) }); return r; }
+      case 'lost_reasons': { r = lostReasons(); collected.push({ type: 'table', title: `Lost reasons (${r.total} deals)`, data: r.byReason.map((x) => ({ reason: x.label, deals: x.count, share: x.share })) }); return r; }
+      case 'stage_flow': { r = stageFlow(); collected.push({ type: 'table', title: `Stage flow${r.bottleneck ? ` — biggest drop-off: ${r.bottleneck.stage}` : ''}`, data: r.stages.filter((x) => x.entered).map((x) => ({ stage: x.stage, entered: x.entered, movedOn: x.advanceRate, medianDays: x.medianDays, now: x.current })) }); return r; }
       case 'pending_approvals': r = all(`SELECT o.id, o.subject, b.name FROM outreach o JOIN leads l ON l.id = o.lead_id JOIN businesses b ON b.id = l.business_id WHERE o.status = 'pending_approval' ORDER BY o.id DESC LIMIT 30`); collected.push({ type: 'outreach', title: 'Pending approval', data: r }); return r;
       default: throw new Error(`Unknown tool ${name}`);
     }
@@ -173,6 +182,13 @@ export function parseCommand(text) {
   const industry = matchIndustry(t);
   if (/(send|approve)\b.*(outreach|email|draft|message)/.test(t)) return [['pending_approvals', {}]];
   if (/(generate|draft|write).*(outreach|email|message)/.test(t)) return [['draft_outreach', { limit: n || 5 }]];
+  if (/lost reason|why (did )?we lose|why .*lost|losing deals/.test(t)) return [['lost_reasons', {}]];
+  if (/(score|scoring).*(accura|calibrat|predict|work)|calibration/.test(t)) return [['score_calibration', {}]];
+  if (/stall|bottleneck|stage conversion|drop.?off|time in stage/.test(t)) return [['stage_flow', {}]];
+  if (/revenue by|attribution|cost per (won|deal|customer)|which (source|campaign|territory|variant|rep)|revenue from/.test(t)) {
+    const dim = /campaign/.test(t) ? 'campaign' : /variant|message/.test(t) ? 'variant' : /territor/.test(t) ? 'territory' : /industr/.test(t) ? 'industry' : /zip/.test(t) ? 'zip' : /rep|owner/.test(t) ? 'owner' : /icp|profile/.test(t) ? 'icp' : 'source';
+    return [['revenue_attribution', { dimension: dim }]];
+  }
   if (/(conversion|win) rate|highest conversion|convert best/.test(t)) return [['conversion_by_industry', {}]];
   if (/immediate follow|need.* follow|follow-?up|speed.to.lead|response time|overdue|respond/.test(t)) return [['followups_needed', {}]];
   if (/next best action|recommend.*action/.test(t)) return [['next_best_actions', { limit: n || 15 }]];
@@ -214,6 +230,10 @@ export async function ask(text, user, history = []) {
     if (tool === 'followups_needed') notes.push(`${r.responseDeadlines.filter((x) => x.status === 'breached').length} response deadlines overdue, ${r.responseDeadlines.filter((x) => x.status === 'open').length} running. ${r.verifiedIntentAwaitingResponse.length} intent signals awaiting response, ${r.repliesAwaitingFollowUp.length} replies to follow up, ${r.stalled.length} stalled deals, ${r.tasksDue.length} tasks due.`);
     if (tool === 'next_best_actions') notes.push('Recommended next action per open opportunity, highest priority first:');
     if (tool === 'weekly_report') notes.push('Here is the last 7 days:');
+    if (tool === 'revenue_attribution') notes.push(`${r.totals.won} won deals, ${r.totals.revenue.toLocaleString()} in revenue${r.totals.costPerWon != null ? `, ${r.totals.costPerWon} cost per won deal` : ''}. Breakdown:`);
+    if (tool === 'score_calibration') notes.push(r.message);
+    if (tool === 'lost_reasons') notes.push(r.total ? `${r.total} lost deals.${r.recommendation ? ` ${r.recommendation}` : ''}` : 'No lost deals recorded yet.');
+    if (tool === 'stage_flow') notes.push(r.bottleneck ? `The biggest drop-off is after "${r.bottleneck.stage}": only ${r.bottleneck.advanceRate}% move on.` : 'Not enough stage history yet to find a bottleneck.');
   }
   return { text: notes.join('\n'), results: collected, engine: 'rules' };
 }

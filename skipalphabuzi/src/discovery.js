@@ -14,6 +14,7 @@ import * as gplaces from './providers/googlePlaces.js';
 import { config } from './config.js';
 import { verifyStaleContacts } from './deliverability.js';
 import { markClosed } from './dataquality.js';
+import { recordStageChange } from './revenue.js';
 
 export const PROVIDERS = { demo, osm, google_places: gplaces };
 export function providerStatus() {
@@ -120,6 +121,7 @@ export function ingestRecord(rec, { territory = null, center = null, refLabel = 
   const dist = center && biz.lat != null ? Math.round(haversineMi(center, biz) * 10) / 10 : null;
   if (!lead) {
     const leadId = insert('leads', { business_id: businessId, territory_id: territory?.id ?? null, distance_mi: dist, ref_label: refLabel, is_demo: biz.is_demo, source: leadSource || rec.source, last_activity_at: now() });
+    recordStageChange(leadId, null, 'new', { actor: 'agent:discovery', isDemo: biz.is_demo });
     insert('activities', { lead_id: leadId, type: 'discovered', detail: `Discovered via ${rec.source}${territory ? ` in territory "${territory.name}"` : ''}`, actor: 'agent:discovery', is_demo: biz.is_demo });
     lead = { id: leadId };
   } else if (dist != null && (lead.distance_mi == null || dist < lead.distance_mi)) {
@@ -174,7 +176,7 @@ export async function discover({ territory = null, area = null, industries = [],
       let recs;
       try { recs = await p.search({ center: s.center, radiusMi: s.radiusMi, industries: inds, limit: Math.max(60, target * 3) }, fetchImpl); }
       catch (e) { stats.errors.push(`${p.name}: ${e.message}`); continue; }
-      if (p.name === 'google_places' && recs.requests) insert('costs', { category: 'data_provider', amount: recs.requests * gplaces.COST_PER_REQUEST, note: `Google Places ×${recs.requests}` });
+      if (p.name === 'google_places' && recs.requests) insert('costs', { category: 'data_provider', source: 'google_places', amount: recs.requests * gplaces.COST_PER_REQUEST, note: `Google Places ×${recs.requests}` });
       stats.providers.push({ provider: p.name, results: recs.length });
       for (const rec of recs) {
         await new Promise((r) => setImmediate(r)); // keep the server responsive during long runs

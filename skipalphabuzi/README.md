@@ -19,7 +19,7 @@ outreach for human approval, and learns from what actually converts.
 cd skipalphabuzi
 npm install
 npm run demo                # http://localhost:4000 — admin@skipalphabuzi.local / demo
-npm test                    # 36 tests: scoring, dedupe, compliance, RBAC, assistant, inbound, speed to lead, deliverability
+npm test                    # 45 tests: scoring, dedupe, compliance, RBAC, assistant, inbound, speed to lead, deliverability, revenue
 ```
 
 For real use: copy `.env.example` to `.env`, set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`,
@@ -41,6 +41,7 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 | **Scoring** | 10 weighted factors (configurable, sum 100), time-decayed signals, evidence gates (warm/hot need intent or engagement), full explanation + next best action, auto re-score on new evidence |
 | **Speed to lead** | Response deadlines per signal type (e.g. consultation request 5 min, positive reply 1 h), optional business hours, least-loaded auto-assignment, live countdowns, escalation to managers with urgent tasks, admin-approved instant acknowledgement (never counts as a response), conversion by response time, per-owner response stats |
 | **Deliverability & data quality** | Email checks before approval (format, disposable domains, mail server), bounce/complaint webhooks (Resend, signature-verified, or generic) that suppress bad addresses and complainers, automatic pause when hard-bounce or spam-complaint rates exceed limits, warm-up send ramp, sending-domain checks (SPF, DKIM, DMARC, MX, one-click unsubscribe), 0–100 record quality score, closed-business detection |
+| **Closed-loop revenue** | Score frozen at qualification and checked against outcomes (accuracy, win rate by score band, out-of-order alerts), standard lost reasons with recommendations, revenue and cost per won deal by source, territory, industry, ZIP, ICP, campaign, message variant and owner, stage-to-stage conversion and time in stage with bottleneck detection, and scoring weights learned from your own closed deals (applied only if they beat the current ones on held-out deals) |
 | **Pipeline** | 13-stage drag-and-drop Kanban, event-driven auto-progression (forward-only), manual pinning, required lost reasons, values, owners, tasks, timelines, stalled alerts, probability-weighted forecast |
 | **Outreach** | Personalized drafts from real signals, compliance gate (CAN-SPAM address, unsubscribe, suppression, frequency caps), manager approval, manual or Resend sending, reply classification, auto-stop on decline/opt-out, follow-up sequences, A/B variants with significance testing |
 | **Inbound** | Embeddable widget for any site incl. B12: consultation, booking, assessment (with score), pricing calculator, resource download, newsletter, AI chat qualifier; industry × ZIP landing pages; consent + UTM capture; auto-enrich and route |
@@ -66,10 +67,11 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 - [Security, privacy & compliance](docs/COMPLIANCE.md)
 - [Speed to lead](docs/SPEED-TO-LEAD.md)
 - [Deliverability & data quality](docs/DELIVERABILITY.md)
+- [Closed-loop revenue](docs/REVENUE.md)
 
 ## API overview
 
-Authenticated (cookie session): `/api/sla/queue`, `/api/sla/stats`, `/api/leads/:id/respond`, `/api/sla/:id/assign`, `/api/dashboard`, `/api/geo`, `/api/leads`, `/api/leads/:id` (+ `/stage`,
+Authenticated (cookie session): `/api/revenue`, `/api/revenue/flow`, `/api/revenue/model/train`, `/api/revenue/model/apply`, `/api/sla/queue`, `/api/sla/stats`, `/api/leads/:id/respond`, `/api/sla/:id/assign`, `/api/dashboard`, `/api/geo`, `/api/leads`, `/api/leads/:id` (+ `/stage`,
 `/outreach`, `/meeting`, `/signals`, `/contacts`, `/tasks`, `/enrich`), `/api/pipeline`, `/api/outreach`
 (+ `/approve`, `/reject`, `/sent`, `/response`), `/api/territories`, `/api/icps`, `/api/discover`,
 `/api/campaigns`, `/api/agents/:name/run`, `/api/assistant`, `/api/settings/:group`, `/api/import/leads`,

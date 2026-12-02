@@ -77,6 +77,7 @@ CREATE TABLE leads (
   stage pipeline_stage NOT NULL DEFAULT 'new', stage_locked boolean NOT NULL DEFAULT false, stage_changed_at timestamptz NOT NULL DEFAULT now(),
   owner_id bigint REFERENCES users(id), value numeric NOT NULL DEFAULT 0, distance_mi numeric, ref_label text,
   next_action text, next_action_due timestamptz, last_activity_at timestamptz, lost_reason text,
+  lost_reason_code text CHECK (lost_reason_code IN ('price','timing','competitor','no_response','bad_fit','in_house','no_decision','other')),
   suppressed boolean NOT NULL DEFAULT false, is_demo boolean NOT NULL DEFAULT false, source text,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz,
   CHECK (stage <> 'lost' OR lost_reason IS NOT NULL)
@@ -117,7 +118,7 @@ CREATE INDEX ix_out_status ON outreach (status);
 CREATE INDEX ix_out_provider ON outreach (provider_ref);
 
 CREATE TABLE suppression (email_hash text PRIMARY KEY, reason text NOT NULL, source text, created_at timestamptz NOT NULL DEFAULT now());
-CREATE TABLE costs (id bigserial PRIMARY KEY, category text NOT NULL, amount numeric NOT NULL, note text, campaign_id bigint REFERENCES campaigns(id), is_demo boolean NOT NULL DEFAULT false, at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE costs (id bigserial PRIMARY KEY, category text NOT NULL, source text, amount numeric NOT NULL, note text, campaign_id bigint REFERENCES campaigns(id), is_demo boolean NOT NULL DEFAULT false, at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE agent_runs (id bigserial PRIMARY KEY, agent text NOT NULL, trigger text, input jsonb, summary jsonb, items int NOT NULL DEFAULT 0, status text NOT NULL, error text, is_demo boolean NOT NULL DEFAULT false, started_at timestamptz NOT NULL DEFAULT now(), ms int);
 CREATE TABLE notifications (id bigserial PRIMARY KEY, user_id bigint REFERENCES users(id) ON DELETE CASCADE, type text NOT NULL, title text NOT NULL, body text, lead_id bigint REFERENCES leads(id) ON DELETE CASCADE, read boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now());
 -- Speed-to-lead response deadlines (one open clock per lead).
@@ -132,6 +133,19 @@ CREATE TABLE response_slas (
 );
 CREATE INDEX ix_sla_status ON response_slas (status, due_at);
 CREATE UNIQUE INDEX ux_sla_one_open ON response_slas (lead_id) WHERE status IN ('open','breached');
+-- Closed-loop revenue: every stage move, and the score frozen at decision points.
+CREATE TABLE stage_history (
+  id bigserial PRIMARY KEY, lead_id bigint NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  from_stage pipeline_stage, to_stage pipeline_stage NOT NULL, actor text, auto boolean NOT NULL DEFAULT false,
+  is_demo boolean NOT NULL DEFAULT false, at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_hist_lead ON stage_history (lead_id, at);
+CREATE TABLE score_snapshots (
+  id bigserial PRIMARY KEY, lead_id bigint NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  event text NOT NULL, score int NOT NULL, class lead_class NOT NULL, factors jsonb NOT NULL DEFAULT '{}',
+  is_demo boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (lead_id, event)
+);
 CREATE TABLE audit_log (id bigserial PRIMARY KEY, user_id bigint REFERENCES users(id), action text NOT NULL, entity text, entity_id text, detail jsonb, ip inet, at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE inbound_submissions (id bigserial PRIMARY KEY, form text NOT NULL, payload jsonb NOT NULL, consent boolean NOT NULL DEFAULT false, referrer text, utm jsonb, lead_id bigint REFERENCES leads(id) ON DELETE SET NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE pending_actions (id text PRIMARY KEY, user_id bigint REFERENCES users(id), action text NOT NULL, params jsonb NOT NULL, summary text, status text NOT NULL DEFAULT 'pending', expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());

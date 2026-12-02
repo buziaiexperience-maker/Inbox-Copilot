@@ -22,6 +22,7 @@ import { startScheduler } from './scheduler.js';
 import { slaQueue, slaStats, markResponded, checkSlas, CHANNELS, BUCKETS } from './sla.js';
 import { handleEmailEvent, verifySvix, sendingHealth, domainHealth, resumeSending, pauseSending, effectiveDailyCap, verifyContact, verifyStaleContacts, checkCircuit } from './deliverability.js';
 import { qualityReport, qualityScore, markClosed, reopenBusiness } from './dataquality.js';
+import { LOST_REASONS, DIMENSIONS, calibration, attribution, lostReasons, stageFlow, modelStatus, trainModel } from './revenue.js';
 
 const ROLES = ['viewer', 'rep', 'manager', 'admin'];
 const atLeast = (role) => (req, res, next) => (ROLES.indexOf(req.user?.role) >= ROLES.indexOf(role) ? next() : res.status(403).json({ error: `Requires ${role} role` }));
@@ -152,7 +153,7 @@ export function createApp() {
   app.get('/api/meta', (_q, res) => res.json({
     demo: config.demo, ai: aiAvailable(), model: aiAvailable() ? config.anthropicModel : null,
     industries: INDUSTRIES.map((i) => ({ key: i.key, label: i.label, naics: i.naics, subs: Object.entries(i.subs).map(([k, s]) => ({ key: k, label: s.label, naics: s.naics })) })),
-    stages: STAGES, signalTypes: SIGNAL_TYPES, signalCategories: CATEGORY_LABELS, radiusOptions: RADIUS_OPTIONS, sizeBands: SIZE_BANDS,
+    stages: STAGES, lostReasons: LOST_REASONS, signalTypes: SIGNAL_TYPES, signalCategories: CATEGORY_LABELS, radiusOptions: RADIUS_OPTIONS, sizeBands: SIZE_BANDS,
     providers: providerStatus(), agents: Object.entries(AGENTS).map(([k, a]) => ({ key: k, label: a.label, does: a.does })),
     integrations: integrations(), roles: ROLES, tz: config.tz, thresholds: getSettings().scoring.thresholds
   }));
@@ -196,7 +197,7 @@ export function createApp() {
     update('leads', req.params.id, { owner_id, value: value != null ? Number(value) : undefined, next_action, next_action_due, stage_locked: stage_locked != null ? (stage_locked ? 1 : 0) : undefined, updated_at: now() });
     res.json(one('SELECT * FROM leads WHERE id = ?', req.params.id));
   }));
-  app.post('/api/leads/:id/stage', rep, h((req, res) => { const { stage, reason, value } = req.body || {}; const l = moveStage(Number(req.params.id), stage, { actor: req.user.email, reason, value }); invalidateLearning(); rescoreLead(l.id); res.json(l); }));
+  app.post('/api/leads/:id/stage', rep, h((req, res) => { const { stage, reason, reasonCode, value } = req.body || {}; const l = moveStage(Number(req.params.id), stage, { actor: req.user.email, reason, reasonCode, value }); invalidateLearning(); rescoreLead(l.id); res.json(l); }));
   app.post('/api/leads/:id/rescore', rep, h((req, res) => res.json(rescoreLead(Number(req.params.id)))));
   app.post('/api/leads/:id/enrich', rep, h(async (req, res) => { const l = one('SELECT business_id FROM leads WHERE id = ?', req.params.id); await enrichBusiness(l.business_id); res.json(rescoreLead(Number(req.params.id))); }));
   app.post('/api/leads/:id/outreach', rep, aiLimit, h(async (req, res) => res.json(await draftOutreach(Number(req.params.id), { campaignId: req.body?.campaignId || null, actor: req.user.email }))));
@@ -370,6 +371,24 @@ export function createApp() {
     if (g === 'automation') startScheduler();
     res.json(getSettings()[g]);
   }));
+  // ---------- closed-loop revenue ----------
+  app.get('/api/revenue', (req, res) => {
+    const demo = req.query.demo || '';
+    res.json({ attribution: attribution({ dimension: req.query.dimension || 'source', demo, from: req.query.from }), calibration: calibration({ demo, bands: req.query.bands === 'decile' ? 'decile' : 'class' }),
+      lostReasons: lostReasons({ demo }), model: modelStatus(), dimensions: DIMENSIONS, demoMode: config.demo });
+  });
+  app.get('/api/revenue/flow', (req, res) => res.json(stageFlow({ demo: req.query.demo || '', by: ['owner', 'industry'].includes(req.query.by) ? req.query.by : null, value: req.query.value })));
+  app.post('/api/revenue/model/train', mgr, h((req, res) => res.json(trainModel({ demo: config.demo && req.body?.includeDemo ? '' : 'exclude' }))));
+  app.post('/api/revenue/model/apply', admin, h((req, res) => {
+    const m = getSettings().revenue.lastModel;
+    if (!m?.weights) throw new Error('Train a model first');
+    if (!m.recommend && !req.body?.force) throw new Error('The learned weights did not beat the current ones on held-out deals. Send force: true to apply anyway.');
+    saveSetting('scoring', { ...getSettings().scoring, weights: m.weights });
+    rescoreAll();
+    insert('audit_log', { user_id: req.user.id, action: 'scoring.weights_from_model', detail: { from: m.currentWeights, to: m.weights, currentAuc: m.currentAuc, learnedAuc: m.learnedAuc } });
+    res.json({ ok: true, weights: m.weights });
+  }));
+
   // ---------- deliverability & data quality ----------
   app.get('/api/deliverability', (req, res) => {
     const s = getSettings();

@@ -249,3 +249,8 @@ details.card summary { cursor: pointer; font-weight: 600; }
 /* deliverability */
 .checks .check { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 4px 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
 @media (max-width: 820px) { .checks .check { grid-template-columns: 1fr; } }
+
+/* dialogs */
+.dlg { border: 1px solid var(--border); border-radius: 14px; padding: 20px; background: var(--surface); color: var(--text); width: min(420px, calc(100vw - 32px)); box-shadow: var(--shadow-lg); }
+.dlg::backdrop { background: rgba(0, 0, 0, .35); }
+.dlg label.row { font-size: 13px; cursor: pointer; }

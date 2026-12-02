@@ -1,6 +1,7 @@
 // 13-stage pipeline, event-driven auto-progression, stalled detection and forecasting.
 import { all, getSettings, insert, one, run, update, now } from './db.js';
 import { cancelSlas } from './sla.js';
+import { recordStageChange, recordSnapshot, normalizeLostReason } from './revenue.js';
 
 export const STAGES = [
   { key: 'new', label: 'Newly discovered', p: 0.01 },
@@ -49,23 +50,31 @@ export function applyEvent(leadId, event, { actor = 'system', detail = '' } = {}
   if (event === 'unsubscribed' || event === 'declined') cancelSlas(leadId, event);
   if (!move) { logActivity(leadId, event, detail || 'Event recorded (no stage change)', actor, lead.is_demo); return lead.stage; }
   update('leads', leadId, { stage: target, stage_changed_at: now(), updated_at: now() });
+  recordStageChange(leadId, lead.stage, target, { actor, auto: true, isDemo: lead.is_demo });
+  // Freeze the score at qualification (and at first outreach as a fallback) for calibration.
+  if (target === 'qualified') recordSnapshot(leadId, 'qualified');
+  if (target === 'outreach') recordSnapshot(leadId, 'first_outreach');
   logActivity(leadId, 'stage_change', `${stageLabel(lead.stage)} → ${stageLabel(target)} (auto: ${event.replace(/_/g, ' ')})${detail ? ` — ${detail}` : ''}`, actor, lead.is_demo);
   return target;
 }
 
 /** Manual drag-and-drop move. Locks the lead against automatic moves until cleared. */
-export function moveStage(leadId, stage, { actor, reason, value, lock = true } = {}) {
+export function moveStage(leadId, stage, { actor, reason, reasonCode, value, lock = true } = {}) {
   if (!STAGE_KEYS.includes(stage)) throw new Error(`Unknown stage ${stage}`);
   const lead = one('SELECT * FROM leads WHERE id = ?', leadId);
   if (!lead) throw new Error('Lead not found');
-  if (stage === 'lost' && !reason) throw new Error('A lost reason is required when closing a deal as lost');
+  const lost = stage === 'lost' ? normalizeLostReason(reasonCode, reason) : null;
+  if (stage === 'lost' && !lost) throw new Error('A lost reason is required when closing a deal as lost');
+  if (stage === 'lost') reason = lost.text;
   const closing = ['won', 'lost'].includes(stage);
   update('leads', leadId, {
     stage, stage_locked: lock && !closing ? 1 : 0, stage_changed_at: now(), updated_at: now(),
-    lost_reason: stage === 'lost' ? reason : lead.lost_reason, closed_at: closing ? now() : null,
+    lost_reason: stage === 'lost' ? reason : lead.lost_reason, lost_reason_code: stage === 'lost' ? lost.code : lead.lost_reason_code, closed_at: closing ? now() : null,
     value: value != null ? Number(value) : undefined
   });
   if (closing) cancelSlas(leadId, `closed ${stage}`);
+  if (stage !== lead.stage) recordStageChange(leadId, lead.stage, stage, { actor: actor || 'user', isDemo: lead.is_demo });
+  if (stage === 'qualified') recordSnapshot(leadId, 'qualified');
   logActivity(leadId, 'stage_change', `${stageLabel(lead.stage)} → ${stageLabel(stage)} (manual${reason ? `: ${reason}` : ''})`, actor || 'user', lead.is_demo);
   return one('SELECT * FROM leads WHERE id = ?', leadId);
 }
