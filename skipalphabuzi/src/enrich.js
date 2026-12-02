@@ -131,7 +131,10 @@ export async function enrichBusiness(businessId, { fetchImpl = fetch, audit } = 
   if (!b) return null;
   let tech = J(b.tech, {});
   if (!b.is_demo && b.website && audit) {
+    const prevStreak = tech.unreachableStreak || 0;
     try { tech = await auditWebsite(b.website, fetchImpl); } catch (e) { tech = { checked: false, reason: e.message }; }
+    // Two failed checks in a row flags "may have closed" in Data quality (never auto-closes).
+    tech.unreachableStreak = tech.reachable === false ? prevStreak + 1 : tech.reachable ? 0 : prevStreak;
   }
   const src = b.is_demo ? 'Demo data generator' : b.website ? `Website check of ${b.domain || b.website}` : 'Provider listings';
   for (const n of needsFromTech(tech && Object.keys(tech).length ? tech : null, b.website)) {

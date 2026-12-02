@@ -143,7 +143,15 @@ export function openDb(file = path.join(config.dataDir, 'skipalphabuzi.db')) {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
   // Additive migrations for databases created by earlier versions.
-  for (const sql of ['ALTER TABLE notifications ADD COLUMN user_id INTEGER']) { try { db.exec(sql); } catch { /* already applied */ } }
+  for (const sql of [
+    'ALTER TABLE notifications ADD COLUMN user_id INTEGER',
+    "ALTER TABLE contacts ADD COLUMN verify_status TEXT NOT NULL DEFAULT 'unverified'", 'ALTER TABLE contacts ADD COLUMN verify_reason TEXT',
+    'ALTER TABLE contacts ADD COLUMN verified_at TEXT', 'ALTER TABLE contacts ADD COLUMN soft_bounces INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE outreach ADD COLUMN delivery_status TEXT', 'ALTER TABLE outreach ADD COLUMN delivered_at TEXT', 'ALTER TABLE outreach ADD COLUMN bounce_type TEXT',
+    'ALTER TABLE outreach ADD COLUMN bounced_at TEXT', 'ALTER TABLE outreach ADD COLUMN complained_at TEXT',
+    "ALTER TABLE businesses ADD COLUMN status TEXT NOT NULL DEFAULT 'active'", 'ALTER TABLE businesses ADD COLUMN status_reason TEXT', 'ALTER TABLE businesses ADD COLUMN quality_score INTEGER',
+    'CREATE INDEX IF NOT EXISTS ix_out_provider ON outreach(provider_ref)'
+  ]) { try { db.exec(sql); } catch { /* already applied */ } }
   return db;
 }
 export const getDb = () => db || openDb();
@@ -199,6 +207,16 @@ export const DEFAULT_SETTINGS = {
   notifications: { hotLead: true, engagement: true, stalled: true, dailyDigest: true },
   retention: { nonCustomerContactDays: 365, suppressionForever: true, inboundRawDays: 180 },
   learning: { minSampleForAB: 30 },
+  deliverability: {
+    verifyBeforeApproval: true, reverifyDays: 90,
+    // Automatic pause (circuit breaker) over real sends in a rolling window
+    autoPause: true, windowDays: 14, minSample: 20, maxBounceRate: 2, maxComplaintRate: 0.1, softBounceLimit: 3,
+    pausedAt: null, pauseReason: null,
+    // Gradual ramp for a new sending domain: startCap/day, growing dailyIncreasePct% per day up to the daily cap
+    warmup: { enabled: false, startDate: null, startCap: 10, dailyIncreasePct: 15 },
+    dkimSelectors: ['resend', 'google', 'selector1', 'selector2', 'default', 'k1', 's1', 'mail'],
+    lastDomainCheck: null
+  },
   sla: {
     enabled: true,
     // Minutes to first human response, per signal type. Remove a type to stop timing it.

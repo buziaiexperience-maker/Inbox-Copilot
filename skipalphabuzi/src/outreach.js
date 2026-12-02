@@ -10,11 +10,13 @@ import { recordSignal } from './signals.js';
 import { rescoreLead } from './scoring.js';
 import { invalidateLearning } from './learning.js';
 import { markResponded } from './sla.js';
+import { verifyContact, needsVerification, sendingPaused, effectiveDailyCap } from './deliverability.js';
 
 const DAY = 86400e3;
 
 export function pickContact(businessId) {
-  const cs = all('SELECT * FROM contacts WHERE business_id = ? AND email_hash IS NOT NULL ORDER BY is_role_account ASC, id ASC', businessId);
+  const cs = all(`SELECT * FROM contacts WHERE business_id = ? AND email_hash IS NOT NULL AND verify_status <> 'invalid'
+    ORDER BY CASE verify_status WHEN 'valid' THEN 0 WHEN 'unverified' THEN 1 WHEN 'unknown' THEN 1 ELSE 2 END, is_role_account ASC, id ASC`, businessId);
   return cs.find((c) => !one('SELECT 1 FROM suppression WHERE email_hash = ?', c.email_hash)) || null;
 }
 export const isSuppressed = (email) => Boolean(one('SELECT 1 FROM suppression WHERE email_hash = ?', emailHash(email)));
@@ -35,6 +37,9 @@ export function complianceCheck(o, s = getSettings()) {
   const lead = one('SELECT * FROM leads WHERE id = ?', o.lead_id);
   const contact = o.contact_id ? one('SELECT * FROM contacts WHERE id = ?', o.contact_id) : null;
   if (lead.suppressed) blockers.push('Lead has opted out (suppressed).');
+  const biz = one('SELECT status, status_reason FROM businesses WHERE id = ?', lead.business_id);
+  if (biz?.status === 'closed') blockers.push(`Business is marked closed${biz.status_reason ? ` (${biz.status_reason})` : ''}.`);
+  if (s.deliverability.pausedAt && o.step !== 0) blockers.push(`Sending is paused: ${s.deliverability.pauseReason || 'see Deliverability'}`);
   if (!contact) blockers.push('No email contact on file — find a verified business contact first.');
   else if (one('SELECT 1 FROM suppression WHERE email_hash = ?', contact.email_hash)) blockers.push('Contact email is on the suppression list.');
   if (!s.company.physicalAddress) blockers.push('CAN-SPAM: set a valid physical postal address in Settings › Company.');
@@ -44,6 +49,9 @@ export function complianceCheck(o, s = getSettings()) {
   const recent = all(`SELECT sent_at FROM outreach WHERE lead_id = ? AND status = 'sent' AND sent_at >= ? ORDER BY sent_at DESC`, o.lead_id, new Date(Date.now() - 30 * DAY).toISOString());
   if (recent.length >= s.outreach.maxTouchesPer30Days) blockers.push(`Frequency limit: already ${recent.length} touches in 30 days (max ${s.outreach.maxTouchesPer30Days}).`);
   if (recent[0] && Date.now() - new Date(recent[0].sent_at).getTime() < s.outreach.minDaysBetweenTouches * DAY) warnings.push(`Last touch was under ${s.outreach.minDaysBetweenTouches} days ago.`);
+  if (contact?.verify_status === 'invalid') blockers.push(`Email address is invalid: ${contact.verify_reason || 'failed verification'}.`);
+  else if (contact?.verify_status === 'risky') warnings.push(`Email address is risky: ${contact.verify_reason || 'may bounce'}.`);
+  else if (contact && contact.verify_status !== 'valid') warnings.push(s.deliverability.verifyBeforeApproval ? 'Email not verified yet — it is checked automatically when approved.' : 'Email has not been verified.');
   if (contact?.is_role_account) warnings.push('Sending to a generic business inbox (no named decision-maker).');
   if (lead.is_demo) warnings.push('DEMO record — can only be simulated, never sent.');
   if (/\b(guarantee|100%|act now|risk[- ]free)\b/i.test(o.body || '')) warnings.push('Contains hype phrases that hurt deliverability and trust.');
@@ -109,6 +117,7 @@ export async function draftOutreach(leadId, { campaignId = null, step = 1, actor
   const lead = one('SELECT * FROM leads WHERE id = ?', leadId);
   if (!lead) throw new Error('Lead not found');
   if (lead.suppressed) throw new Error('Lead has opted out — outreach is blocked');
+  if (one('SELECT status FROM businesses WHERE id = ?', lead.business_id)?.status === 'closed') throw new Error('Business is marked closed — outreach is blocked');
   const b = one('SELECT * FROM businesses WHERE id = ?', lead.business_id);
   if (!pickContact(b.id) && b.public_email) {
     const { addContact } = await import('./discovery.js');
@@ -170,10 +179,13 @@ export async function approveOutreach(id, user, fetchImpl = fetch) {
   if (!o) throw new Error('Not found');
   if (o.status !== 'pending_approval') throw new Error(`Cannot approve a ${o.status} message`);
   if (s.outreach.requireApproval && !s.outreach.approverRoles.includes(user.role)) throw new Error(`Your role (${user.role}) cannot approve outreach`);
+  const contact = o.contact_id ? one('SELECT * FROM contacts WHERE id = ?', o.contact_id) : null;
+  if (s.deliverability.verifyBeforeApproval && needsVerification(contact, s.deliverability)) await verifyContact(contact.id);
   const compliance = complianceCheck(o, s);
   if (!compliance.ok) { update('outreach', id, { compliance, status: 'blocked' }); throw new Error(`Blocked: ${compliance.blockers.join(' ')}`); }
-  const sentToday = one(`SELECT COUNT(*) n FROM outreach WHERE status = 'sent' AND sent_at >= ?`, new Date().toISOString().slice(0, 10)).n;
-  if (sentToday >= s.outreach.dailySendCap) throw new Error(`Daily send cap (${s.outreach.dailySendCap}) reached`);
+  const sentToday = one(`SELECT COUNT(*) n FROM outreach WHERE status = 'sent' AND step >= 1 AND is_demo = 0 AND sent_at >= ?`, new Date().toISOString().slice(0, 10)).n;
+  const cap = effectiveDailyCap(s);
+  if (!o.is_demo && sentToday >= cap.cap) throw new Error(cap.warmup ? `Warm-up limit for today reached (${cap.cap} sends, day ${cap.day + 1} of the ramp)` : `Daily send cap (${cap.cap}) reached`);
   update('outreach', id, { status: 'approved', approved_by: user.id, approved_at: now(), compliance });
   logActivity(o.lead_id, 'outreach_approved', `Approved by ${user.email}`, user.email, o.is_demo);
   if (s.outreach.provider === 'resend' && config.resendKey && !o.is_demo) return sendViaResend(id, s, fetchImpl);
@@ -216,7 +228,7 @@ export function markSent(id, { providerRef = 'manual', actor = 'user', countsAsR
 export async function maybeAutoAck(leadId, fetchImpl = fetch) {
   const s = getSettings();
   const a = s.sla.autoAck;
-  if (!s.sla.enabled || !a.enabled || !a.approvedAt) return null;
+  if (!s.sla.enabled || !a.enabled || !a.approvedAt || sendingPaused()) return null;
   const lead = one('SELECT * FROM leads WHERE id = ?', leadId);
   if (!lead || lead.suppressed) return null;
   if (one('SELECT 1 FROM outreach WHERE lead_id = ? AND step = 0', leadId)) return null;

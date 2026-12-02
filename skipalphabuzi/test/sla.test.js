@@ -10,6 +10,7 @@ process.env.ADMIN_PASSWORD = 'adminpass123';
 process.env.SCHEDULER = '0';
 process.env.WEBSITE_AUDIT = '0';
 process.env.OSM_ENABLED = '0';
+process.env.EMAIL_VERIFY = '0';
 process.env.TZ = 'America/New_York';
 delete process.env.ANTHROPIC_API_KEY;
 

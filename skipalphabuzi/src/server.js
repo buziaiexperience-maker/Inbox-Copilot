@@ -65,9 +65,9 @@ function shiftDemoDates() {
   const secs = Math.floor((Date.now() - new Date(seededAt).getTime()) / 1000);
   if (secs <= 0) return;
   const COLS = {
-    businesses: ['created_at', 'updated_at', 'last_enriched_at', 'cache_expires_at'], contacts: ['created_at'], signals: ['observed_at', 'created_at'],
+    businesses: ['created_at', 'updated_at', 'last_enriched_at', 'cache_expires_at'], contacts: ['created_at', 'verified_at'], signals: ['observed_at', 'created_at'],
     leads: ['created_at', 'updated_at', 'stage_changed_at', 'closed_at', 'last_activity_at', 'next_action_due'], activities: ['at'],
-    tasks: ['due_at', 'done_at', 'created_at'], outreach: ['created_at', 'approved_at', 'sent_at', 'response_at'], costs: ['at'],
+    tasks: ['due_at', 'done_at', 'created_at'], outreach: ['created_at', 'approved_at', 'sent_at', 'response_at', 'delivered_at', 'bounced_at', 'complained_at'], costs: ['at'],
     agent_runs: ['started_at'], notifications: ['created_at'], inbound_submissions: ['created_at'], territories: ['created_at', 'last_run_at'],
     campaigns: ['created_at'], icps: ['created_at'], users: ['created_at'], audit_log: ['at'],
     response_slas: ['started_at', 'due_at', 'first_response_at', 'breached_at', 'escalated_at', 'created_at']

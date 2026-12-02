@@ -62,8 +62,9 @@ export function computeScore(ctx) {
   const engageScore = combine(engage.map((s) => s.confidence * decay(s.observed_at, 21)));
   const newest = [...intent, ...engage, ...triggers].map((s) => ageDays(s.observed_at)).sort((a, c) => a - c)[0];
   const urgency = newest == null ? 0 : newest <= 7 ? 1 : newest <= 30 ? 0.6 : newest <= 90 ? 0.3 : 0.1;
-  const named = contacts.find((c) => !c.is_role_account && c.email_hash);
-  const role = contacts.find((c) => c.is_role_account && c.email_hash);
+  const ok = (c) => c.email_hash && c.verify_status !== 'invalid';
+  const named = contacts.find((c) => !c.is_role_account && ok(c));
+  const role = contacts.find((c) => c.is_role_account && ok(c));
   const contactability = suppressed ? 0 : named ? 1 : role || b.public_email ? 0.7 : b.phone ? 0.4 : b.website ? 0.3 : 0;
   const sources = J(b.sources, []) || [];
   const reliability = b.verification === 'verified' ? 1 : sources.length > 1 ? 0.8 : 0.5;
@@ -126,7 +127,7 @@ export function rescoreLead(leadId, settings = getSettings()) {
   if (!lead) return null;
   const business = one('SELECT * FROM businesses WHERE id = ?', lead.business_id);
   const signals = all('SELECT * FROM signals WHERE business_id = ?', business.id);
-  const contacts = all('SELECT id, email_hash, is_role_account FROM contacts WHERE business_id = ?', business.id);
+  const contacts = all('SELECT id, email_hash, is_role_account, verify_status FROM contacts WHERE business_id = ?', business.id);
   const icps = all('SELECT * FROM icps');
   const r = computeScore({ business, lead, signals, icps, contacts, settings, history: historicalRates(), suppressed: Boolean(lead.suppressed) });
   const fit = icpFit(business, icps.filter((i) => i.active), lead.distance_mi, signals.filter((s) => s.category === 'inferred_need').map((s) => s.type));

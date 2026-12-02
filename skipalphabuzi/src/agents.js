@@ -13,6 +13,8 @@ import { recordSignal } from './signals.js';
 import { gridClusters } from './geo.js';
 import { insights, abResults } from './learning.js';
 import { markResponded } from './sla.js';
+import { verifyStaleContacts, checkCircuit } from './deliverability.js';
+import { qualityReport } from './dataquality.js';
 
 export async function agentRun(agent, trigger, input, fn) {
   const t0 = Date.now();
@@ -122,6 +124,15 @@ export const AGENTS = {
         AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.lead_id = l.id AND t.title LIKE 'Send booking link%' AND t.done_at IS NULL)`);
       for (const l of ls) insert('tasks', { lead_id: l.id, title: `Send booking link to ${l.name}`, due_at: new Date(Date.now() + 86400e3).toISOString() });
       return { items: ls.length };
+    }
+  },
+  data_quality: {
+    label: 'Data quality & deliverability', does: 'Re-verifies stale emails, rescores record quality, flags businesses that may have closed, and checks sending health.',
+    run: async () => {
+      const verified = await verifyStaleContacts({ limit: 150 });
+      const report = qualityReport();
+      const breaker = checkCircuit();
+      return { items: verified.checked, verified, averageQuality: report.averageScore, possiblyClosed: report.issues.possibly_closed.count, sendingPaused: breaker.paused };
     }
   },
   conversion: {

@@ -23,7 +23,8 @@ const ICON = {
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>'
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
 
@@ -109,7 +110,7 @@ function columnChart(points, { h = 150, key = 'discovered' } = {}) {
 // ---------- shell ----------
 const ROUTES = [
   ['dashboard', 'Dashboard', 'dash'], ['speed', 'Speed to lead', 'clock'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['map', 'Geo intelligence', 'map'],
-  ['outreach', 'Outreach', 'mail'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['settings', 'Settings', 'gear']
+  ['outreach', 'Outreach', 'mail'], ['health', 'Deliverability', 'shield'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['settings', 'Settings', 'gear']
 ];
 function renderShell() {
   $('#app').innerHTML = `<div class="shell">
@@ -220,6 +221,72 @@ VIEWS.dashboard = async (page) => {
 };
 function bindLeadLinks(root) { $$('[data-lead]', root).forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); openLead(el.dataset.lead); })); }
 
+// ---------- deliverability helpers ----------
+const VERIFY = { valid: ['ok', 'Verified'], risky: ['neutral', 'Risky'], invalid: ['err', 'Invalid'], unknown: ['neutral', 'Not checked'], unverified: ['neutral', 'Unverified'] };
+const verifyBadge = (st, reason) => { const [cls, label] = VERIFY[st] || VERIFY.unverified; return `<span class="badge ${cls}" title="${esc(reason || '')}">${st === 'valid' ? '✓ ' : st === 'invalid' ? '✕ ' : ''}${label}</span>`; };
+const CHECK = { pass: ['ok', '✓', 'Pass'], warn: ['neutral', '!', 'Needs attention'], fail: ['err', '✕', 'Fail'] };
+const checkBadge = (st) => { const [cls, ic, label] = CHECK[st] || CHECK.warn; return `<span class="badge ${cls}">${ic} ${label}</span>`; };
+const deliveryBadge = (o) => (o.complained_at ? '<span class="badge err">Spam complaint</span>' : o.bounce_type === 'hard' ? '<span class="badge err">Hard bounce</span>' : o.bounce_type === 'soft' ? '<span class="badge neutral">Soft bounce</span>' : o.delivery_status === 'delivered' || o.delivery_status === 'opened' || o.delivery_status === 'clicked' ? '<span class="badge ok">Delivered</span>' : '');
+const closedBadge = (b) => (b.status === 'closed' ? `<span class="badge err" title="${esc(b.status_reason || '')}">Closed</span>` : '');
+const pausedBanner = (p) => (p ? `<div class="callout err" style="margin-bottom:14px"><b>Outreach sending is paused.</b> ${esc(p.reason)} <span class="tiny muted">since ${new Date(p.at).toLocaleString()}</span> <a href="#/health">Review deliverability →</a></div>` : '');
+
+// ---------- deliverability & data quality ----------
+VIEWS.health = async (page) => {
+  const demo = state.filters.demo || '';
+  const [d, q] = await Promise.all([api(`/api/deliverability?demo=${demo}`), api(`/api/data-quality?demo=${demo}`)]);
+  const h = d.health, L = h.limits;
+  const over = (v, lim) => v != null && v > lim;
+  const v = q.verification;
+  const vTotal = Object.values(v).reduce((a, b) => a + b, 0) || 1;
+  const vColors = { valid: 'var(--good)', risky: 'var(--warn)', invalid: 'var(--bad)', unknown: 'var(--low)', unverified: 'var(--border)' };
+  const issueOrder = ['possibly_closed', 'invalid_email', 'no_contact', 'unverified_email', 'stale', 'missing_address', 'low_confidence_industry', 'closed'];
+  page.innerHTML = `${demoBanner(h.includesDemo || q.includesDemo)}
+  <div class="page-head"><div><h1>Deliverability & data quality</h1><p>Keep outreach out of spam folders and records accurate. Sending pauses on its own if bounces or spam complaints go over safe limits.</p></div><div class="right row">${demoFilter()}</div></div>
+  ${d.paused ? `<div class="callout err" style="margin-bottom:14px"><b>Outreach sending is paused.</b> ${esc(d.paused.reason)}<div class="tiny" style="margin-top:4px">Fix the cause (clean the list, check targeting and copy, confirm DNS records), then resume.</div>${can('admin') ? '<button class="btn sm" id="resume" style="margin-top:8px">Resume sending</button>' : '<div class="tiny muted">An admin can resume sending.</div>'}</div>` : ''}
+  <div class="kpis">
+    ${kpiCard(`Sent (last ${h.windowDays} days)`, fmt(h.sent), `${pct(h.deliveredRate)} confirmed delivered`)}
+    ${kpiCard('Hard bounce rate', `<span style="color:${over(h.bounceRate, L.maxBounceRate) ? 'var(--bad)' : 'inherit'}">${pct(h.bounceRate)}</span>`, `limit ${L.maxBounceRate}% · ${h.hardBounces} hard, ${h.softBounces} soft`)}
+    ${kpiCard('Spam complaint rate', `<span style="color:${over(h.complaintRate, L.maxComplaintRate) ? 'var(--bad)' : 'inherit'}">${pct(h.complaintRate)}</span>`, `limit ${L.maxComplaintRate}% · ${h.complaints} complaints`)}
+    ${kpiCard("Today's send limit", d.cap.warmup ? `${d.sentToday} / ${d.cap.cap}` : `${d.sentToday} / ${d.cap.cap}`, d.cap.warmup ? `Warm-up day ${d.cap.day + 1}` : 'Daily cap')}
+    ${kpiCard('Average record quality', q.averageScore == null ? '—' : `${q.averageScore}/100`, `${pct(q.freshShare)} refreshed recently`)}
+  </div>
+  <p class="tiny muted">Automatic pause watches live sends only: ${d.liveHealth.sent} live sends in the window${d.liveHealth.sent < L.minSample ? ` (bounce-rate checks start at ${L.minSample})` : ''}. Delivery data comes from your email provider's webhook.</p>
+  <div class="bento" style="margin-top:8px">
+    <div class="card span-7"><header><h2>Sending domain</h2>${d.domain?.simulated ? '<span class="badge demo">SIMULATED</span>' : ''}<span class="sub">${esc(d.domain?.domain || 'no sender set')} · checked ${ago(d.domain?.checkedAt)}</span>${can('manager') ? '<button class="btn sm right" id="domcheck">Re-check</button>' : ''}</header>
+      ${d.domain ? `<div class="checks">${d.domain.checks.map((c) => `<div class="check"><div class="row"><b>${esc(c.label)}</b>${checkBadge(c.status)}</div><div class="tiny" style="overflow-wrap:anywhere">${esc(c.detail || '')}${c.fix ? `<div class="muted">Fix: ${esc(c.fix)}</div>` : ''}</div></div>`).join('')}</div>` : '<div class="empty">Not checked yet — click Re-check.</div>'}
+      <p class="tiny muted">Gmail and Yahoo require SPF, DKIM and DMARC plus one-click unsubscribe for bulk senders, and expect spam complaints to stay well under 0.3%.</p></div>
+    <div class="card span-5"><header><h2>Email verification</h2><span class="sub">${fmt(q.emails)} addresses</span></header>
+      <div class="stackbar" role="img" aria-label="Email verification breakdown">${Object.entries(v).filter(([, n]) => n).map(([k, n]) => `<div style="width:${(n / vTotal) * 100}%;background:${vColors[k]}" data-tip="${esc(VERIFY[k][1])}: ${n}"></div>`).join('')}</div>
+      <div class="legend">${Object.entries(v).map(([k, n]) => `<span><i style="background:${vColors[k]}"></i>${esc(VERIFY[k][1])}: <b>${n}</b></span>`).join('')}</div>
+      <p class="tiny muted" style="margin-top:10px">Verified = well-formed, not disposable, and the domain has a mail server. It can't prove the mailbox exists; bounces from real sends mark addresses invalid automatically. ${pct(q.verifiedRecentlyShare)} checked within the re-verify window.</p>
+      ${can('rep') ? '<button class="btn sm" id="verifyall">Verify unchecked & stale emails</button>' : ''}<div id="verifyres" class="tiny" style="margin-top:6px"></div></div>
+    <div class="card span-12"><header><h2>Data quality issues</h2><span class="sub">${fmt(q.records)} records · worst first</span></header>
+      <div class="kpis">${issueOrder.filter((k) => q.issues[k]).map((k) => `<button class="card kpi" style="text-align:left;cursor:pointer" data-issue="${k}"><div class="label">${esc(q.issues[k].label)}</div><div class="value" style="font-size:20px">${fmt(q.issues[k].count)}</div></button>`).join('')}</div>
+      <div id="issuelist" style="margin-top:12px"></div></div>
+    <div class="card span-7"><header><h2>Recent bounces & complaints</h2></header>${d.recent.length ? `<div class="tbl-wrap"><table><tr><th>Prospect</th><th>Message</th><th>What happened</th><th>When</th></tr>${d.recent.map((r) => `<tr class="click" data-lead="${r.lead_id}"><td>${esc(r.name)} ${demoBadge(r.is_demo)}</td><td class="tiny">${esc(r.subject)}</td><td>${deliveryBadge(r)}</td><td class="tiny">${ago(r.complained_at || r.bounced_at)}</td></tr>`).join('')}</table></div>` : '<div class="empty">None — nice.</div>'}</div>
+    <div class="card span-5"><header><h2>Connect delivery events</h2></header>
+      <p class="tiny">Sending via <b>${d.provider === 'resend' ? 'Resend' : 'your own mailbox (manual)'}</b>. To receive bounces and complaints automatically, add this webhook in your email provider:</p>
+      <input type="text" readonly value="${esc(d.webhook.url)}" style="width:100%">
+      <p class="tiny muted">Resend: subscribe to <i>email.delivered, email.bounced, email.complained</i> and set <code>RESEND_WEBHOOK_SECRET</code> (${d.webhook.signed ? 'configured ✓' : 'not set'}). Other tools: POST <code>{ "event": "bounce" | "complaint" | "delivered", "email": "...", "bounceType": "hard" | "soft" }</code> with the <code>x-api-key</code> header (${d.webhook.apiKey ? 'configured ✓' : 'set INGEST_API_KEY'}).</p></div>
+  </div>`;
+  bindDemoSeg(() => VIEWS.health(page));
+  bindLeadLinks(page);
+  const showIssue = (k) => {
+    const it = q.issues[k];
+    $$('[data-issue]', page).forEach((b) => (b.style.outline = b.dataset.issue === k ? '2px solid var(--accent)' : ''));
+    $('#issuelist').innerHTML = it.items.length ? `<table><tr><th>Business</th><th class="n">Quality</th><th>Stage</th><th></th></tr>${it.items.map((x) => `<tr><td><a href="#" data-lead="${x.leadId}">${esc(x.name)}</a> ${demoBadge(x.isDemo)}</td><td class="n">${x.score}</td><td class="tiny">${esc(stageLabel(x.stage || ''))}</td>
+      <td>${k === 'possibly_closed' && can('rep') ? `<button class="btn sm danger" data-close="${x.businessId}">Mark closed</button>` : k === 'closed' && can('rep') ? `<button class="btn sm" data-reopen="${x.businessId}">Reopen</button>` : ''}</td></tr>`).join('')}</table>${it.count > it.items.length ? `<div class="tiny muted">Showing ${it.items.length} of ${it.count}</div>` : ''}` : '<div class="empty">No records with this issue</div>';
+    bindLeadLinks($('#issuelist'));
+    $$('[data-close]', page).forEach((b) => (b.onclick = guard(async () => { const r = prompt('Why do you believe it closed? (e.g. website gone, phone disconnected)'); if (r === null) return; await post(`/api/businesses/${b.dataset.close}/close`, { reason: r || 'Closed' }); toast('Marked closed — outreach blocked'); VIEWS.health(page); })));
+    $$('[data-reopen]', page).forEach((b) => (b.onclick = guard(async () => { await post(`/api/businesses/${b.dataset.reopen}/reopen`); toast('Reopened'); VIEWS.health(page); })));
+  };
+  $$('[data-issue]', page).forEach((b) => (b.onclick = () => showIssue(b.dataset.issue)));
+  const first = issueOrder.find((k) => q.issues[k]?.count); if (first) showIssue(first);
+  const rs = $('#resume'); if (rs) rs.onclick = guard(async () => { if (!confirm('Resume sending? Make sure the cause has been fixed.')) return; await post('/api/deliverability/resume'); toast('Sending resumed'); VIEWS.health(page); });
+  const dc = $('#domcheck'); if (dc) dc.onclick = guard(async () => { dc.disabled = true; dc.textContent = 'Checking…'; await post('/api/deliverability/domain-check'); VIEWS.health(page); });
+  const va = $('#verifyall'); if (va) va.onclick = guard(async () => { va.disabled = true; va.textContent = 'Verifying…'; const r = await post('/api/data-quality/verify', { limit: 300 }); $('#verifyres').textContent = `Checked ${r.checked}: ${r.valid} verified, ${r.risky} risky, ${r.invalid} invalid, ${r.unknown} couldn't be checked.`; va.textContent = 'Done'; });
+};
+
 // ---------- speed to lead ----------
 VIEWS.speed = async (page) => {
   const demo = state.filters.demo || '';
@@ -280,7 +347,7 @@ VIEWS.prospects = async (page) => {
       <label class="f">Sort<select name="sort"><option value="">Score</option><option value="distance" ${q.sort === 'distance' ? 'selected' : ''}>Distance</option></select></label>
       <div class="row" style="align-self:end"><button class="btn primary">Apply</button><button type="button" class="btn ghost" id="pclear">Clear</button>${can('rep') ? '<button type="button" class="btn" id="pdisc" title="Search data providers for new businesses in this area">Discover new here</button>' : ''}</div></form></div>
     <div class="card"><div class="tbl-wrap"><table><tr><th>Score</th><th>Business</th><th>Industry</th><th>Location</th><th>Top signals</th><th>Stage</th><th>Next best action</th></tr>
-      ${r.leads.map((l) => `<tr class="click" data-lead="${l.id}"><td>${scoreRing(l.score, l.class)}</td><td><b>${esc(l.name)}</b> ${demoBadge(l.is_demo)}<div>${clsBadge(l.class)}</div></td><td>${esc(l.industry)}</td>
+      ${r.leads.map((l) => `<tr class="click" data-lead="${l.id}"><td>${scoreRing(l.score, l.class)}</td><td><b>${esc(l.name)}</b> ${demoBadge(l.is_demo)}${closedBadge(l)}<div>${clsBadge(l.class)}</div></td><td>${esc(l.industry)}</td>
         <td>${esc(l.city || '')} ${esc(l.zip || '')}${l.distance_mi != null ? `<div class="tiny muted">${l.distance_mi} mi</div>` : ''}</td>
         <td class="tiny">${l.signals.map((s) => `<div>${esc(s)}</div>`).join('') || '<span class="muted">—</span>'}</td><td class="tiny">${esc(stageLabel(l.stage))}</td><td class="tiny">${esc(l.next_action || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No prospects match. Try a wider radius or run discovery.</td></tr>'}</table></div></div>`;
   $('#pf').onsubmit = (e) => { e.preventDefault(); state.prospectQuery = Object.fromEntries(new FormData(e.target)); VIEWS.prospects(page); };
@@ -310,7 +377,7 @@ async function openLead(id) {
   const sb = l.score_breakdown || {};
   const p = b.profile || {};
   const pf = (k, label, render = (v) => esc(v)) => { const f = p[k]; if (!f) return ''; const v = Array.isArray(f.value) ? (f.value.length ? `<ul style="margin:0;padding-left:18px">${f.value.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '—') : f.value == null ? '<span class="muted">Not available from a reliable source</span>' : render(f.value); return `<dt>${label}</dt><dd>${v} ${basisBadge(f.basis)} <span class="tiny muted">${esc(f.source || '')}</span></dd>`; };
-  dr.innerHTML = `<div class="dh"><div class="row"><div class="grow"><div class="row"><h1>${esc(b.name)}</h1>${demoBadge(b.is_demo)}${clsBadge(l.class)}${l.suppressed ? '<span class="badge err">Opted out</span>' : ''}</div>
+  dr.innerHTML = `<div class="dh"><div class="row"><div class="grow"><div class="row"><h1>${esc(b.name)}</h1>${demoBadge(b.is_demo)}${closedBadge(b)}${clsBadge(l.class)}${l.suppressed ? '<span class="badge err">Opted out</span>' : ''}</div>
       <div class="muted tiny" style="margin-top:4px">${esc(b.industryLabel)} · ${esc([b.address, b.city, b.state, b.zip].filter(Boolean).join(', '))}${l.distance_mi != null ? ` · ${l.distance_mi} mi from ${esc(l.ref_label || 'reference')}` : ''}</div></div>
       ${scoreRing(l.score, l.class)}<button class="icon-btn" id="dclose" aria-label="Close">${icon('x')}</button></div>
     <div class="row" style="margin-top:10px">
@@ -341,13 +408,20 @@ async function openLead(id) {
       <dt>Technology</dt><dd class="tiny">${b.tech && Object.keys(b.tech).length ? Object.entries(b.tech).filter(([k]) => !['checked'].includes(k)).map(([k, v]) => `${esc(k)}: <b>${esc(String(v))}</b>`).join(' · ') : '—'}</dd>
       ${pf('painPoints', 'Likely pain points')}${pf('recommendedServices', 'Recommended services')}${pf('outreachStrategy', 'Outreach strategy')}
       <dt>Sources</dt><dd class="tiny">${b.sources.map(esc).join(', ')} · ${esc(b.verification)} · updated ${ago(b.last_enriched_at || b.updated_at)}${b.source_primary === 'osm' ? ' · © OpenStreetMap contributors' : ''}</dd></dl></section>
+    <section class="card"><header><h2>Data quality</h2><span class="sub">${b.quality.score}/100</span>${can('rep') ? (b.status === 'closed' ? '<button class="btn sm right" id="dreopen">Mark active again</button>' : '<button class="btn sm right danger" id="dclosebiz">Mark business closed</button>') : ''}</header>
+      ${b.status === 'closed' ? `<div class="callout err tiny" style="margin-bottom:8px">Marked closed${b.status_reason ? `: ${esc(b.status_reason)}` : ''}. Outreach is blocked.</div>` : ''}
+      ${b.quality.parts.map((p) => `<div class="factor"><div>${esc(p.label)}</div><div class="track"><div class="fill" style="width:${(p.points / p.max) * 100}%"></div></div><div class="num tiny">${p.points}/${p.max}</div><div class="why">${esc(p.note || '')}</div></div>`).join('')}
+      ${b.quality.issues.includes('possibly_closed') ? '<div class="callout warn tiny" style="margin-top:8px">The website failed to load on the last two checks — this business may have closed. Confirm before contacting.</div>' : ''}</section>
     <section class="card"><header><h2>Contacts</h2><span class="sub">Business contacts from lawful sources only · encrypted at rest</span>${can('rep') ? '<button class="btn sm right" id="daddc">Add</button>' : ''}</header><div id="cform"></div>
-      ${d.contacts.map((c) => `<div class="sig"><span class="badge ${c.suppressed ? 'err' : c.is_role_account ? 'neutral' : 'ok'}">${c.suppressed ? 'Suppressed' : c.is_role_account ? 'Business inbox' : 'Decision-maker'}</span><div>${esc(c.name || '—')} ${c.title ? `· ${esc(c.title)}` : ''}<div class="tiny">${esc(c.email || '')} ${esc(c.phone || '')}</div></div><div class="src">Source: ${esc(c.source)} · ${esc(c.basis)}</div></div>`).join('') || `<div class="empty">No contacts${b.public_email ? ' (public business email will be used for outreach)' : ''}</div>`}</section>
+      ${d.contacts.map((c) => `<div class="sig"><span class="badge ${c.suppressed ? 'err' : c.is_role_account ? 'neutral' : 'ok'}">${c.suppressed ? 'Suppressed' : c.is_role_account ? 'Business inbox' : 'Decision-maker'}</span><div>${esc(c.name || '—')} ${c.title ? `· ${esc(c.title)}` : ''}<div class="tiny">${esc(c.email || '')} ${esc(c.phone || '')} ${c.email ? verifyBadge(c.verify_status, c.verify_reason) : ''}${c.email && can('rep') ? ` <button class="btn sm ghost" data-verify="${c.id}">Verify now</button>` : ''}</div>${c.verify_reason ? `<div class="tiny muted">${esc(c.verify_reason)}${c.verified_at ? ` · checked ${ago(c.verified_at)}` : ''}</div>` : ''}</div><div class="src">Source: ${esc(c.source)} · ${esc(c.basis)}</div></div>`).join('') || `<div class="empty">No contacts${b.public_email ? ' (public business email will be used for outreach)' : ''}</div>`}</section>
     <section class="card"><header><h2>Outreach</h2></header>${d.outreach.map(outreachCard).join('') || '<div class="empty">No outreach yet</div>'}</section>
     <section class="card"><header><h2>Tasks</h2>${can('rep') ? '<button class="btn sm right" id="dtask">Add task</button>' : ''}</header>${d.tasks.map((t) => `<div class="row tiny" style="padding:4px 0">${t.done_at ? '✅' : '⬜'} ${esc(t.title)} <span class="muted">due ${day(t.due_at)}</span>${!t.done_at && can('rep') ? `<button class="btn sm ghost" data-done="${t.id}">Done</button>` : ''}</div>`).join('') || '<div class="empty">No tasks</div>'}</section>
     <section class="card"><header><h2>Activity timeline</h2></header><div class="feed" style="max-height:none">${d.activities.map((a) => `<div class="it ${a.type}"><span class="pip"></span><div>${esc(a.detail || a.type)}<div class="tiny muted">${esc(a.actor || '')} · ${new Date(a.at).toLocaleString()}</div></div></div>`).join('')}</div></section>
   </div>`;
   $('#dclose').onclick = closeDrawer;
+  $$('[data-verify]', dr).forEach((bt) => (bt.onclick = guard(async () => { bt.disabled = true; const r = await post(`/api/contacts/${bt.dataset.verify}/verify`); toast(`${VERIFY[r.status][1]}: ${r.reason}`, 5000); openLead(id); })));
+  const cbz = $('#dclosebiz'); if (cbz) cbz.onclick = guard(async () => { const r = prompt('Why do you believe it closed?'); if (r === null) return; await post(`/api/businesses/${b.id}/close`, { reason: r || 'Closed' }); toast('Marked closed — outreach blocked'); openLead(id); refreshBehind(); });
+  const rob = $('#dreopen'); if (rob) rob.onclick = guard(async () => { await post(`/api/businesses/${b.id}/reopen`); toast('Marked active'); openLead(id); });
   const reopen = () => openLead(id);
   const st = $('#dstage');
   st.onchange = guard(async () => {
@@ -383,8 +457,8 @@ function outreachCard(o) {
   const editable = ['pending_approval', 'blocked'].includes(o.status) && can('rep');
   return `<div class="card" style="margin-bottom:10px;box-shadow:none" data-o="${o.id}">
     <div class="row"><b>${esc(o.business)}</b>${demoBadge(o.is_demo)}<span class="badge ${o.status === 'sent' ? 'ok' : o.status === 'blocked' || o.status === 'rejected' ? 'err' : 'neutral'}">${esc(o.status.replace('_', ' '))}</span>
-      <span class="tiny muted">Step ${o.step}${o.variant ? ` · variant ${esc(o.variant)}` : ''} · ${esc(o.generator || '')} · to ${esc(o.contact_name || '')} ${esc(o.to || 'no contact')}</span>
-      ${o.response ? `<span class="badge ${o.response === 'positive' ? 'ok' : o.response === 'negative' || o.response === 'unsubscribe' ? 'err' : 'neutral'}">reply: ${esc(o.response)}</span>` : ''}<a class="right tiny" href="#" data-lead="${o.lead_id}">Open prospect</a></div>
+      <span class="tiny muted">${o.step === 0 ? 'Instant acknowledgement' : `Step ${o.step}`}${o.variant ? ` · variant ${esc(o.variant)}` : ''} · ${esc(o.generator || '')} · to ${esc(o.contact_name || '')} ${esc(o.to || 'no contact')}</span>
+      ${deliveryBadge(o)}${o.response ? `<span class="badge ${o.response === 'positive' ? 'ok' : o.response === 'negative' || o.response === 'unsubscribe' ? 'err' : 'neutral'}">reply: ${esc(o.response)}</span>` : ''}<a class="right tiny" href="#" data-lead="${o.lead_id}">Open prospect</a></div>
     ${c.blockers?.length ? `<div class="callout err tiny" style="margin-top:8px"><b>Blocked:</b> ${c.blockers.map(esc).join(' ')}</div>` : ''}
     ${c.warnings?.length ? `<div class="callout warn tiny" style="margin-top:8px">${c.warnings.map(esc).join(' ')}</div>` : ''}
     ${editable ? `<input type="text" class="o-subj" value="${esc(o.subject)}" style="width:100%;margin-top:8px" aria-label="Subject"><textarea class="o-body" rows="9" style="margin-top:6px" aria-label="Body">${esc(o.body)}</textarea>`
@@ -419,9 +493,9 @@ function bindOutreachActions(root, after) {
 }
 VIEWS.outreach = async (page) => {
   const tab = state.outreachTab ||= 'pending_approval';
-  const [rows, ab, sup, camps] = await Promise.all([api(`/api/outreach${tab === 'all' ? '' : `?status=${tab}`}`), api('/api/ab'), api('/api/suppression'), api('/api/campaigns')]);
+  const [dlv, rows, ab, sup, camps] = await Promise.all([api('/api/deliverability'),api(`/api/outreach${tab === 'all' ? '' : `?status=${tab}`}`), api('/api/ab'), api('/api/suppression'), api('/api/campaigns')]);
   const tabs = [['pending_approval', 'Needs approval'], ['blocked', 'Blocked'], ['approved', 'Approved — to send'], ['sent', 'Sent'], ['all', 'All']];
-  page.innerHTML = `<div class="page-head"><div><h1>Outreach & nurturing</h1><p>AI drafts personalized messages; humans approve. Suppression, frequency caps and CAN-SPAM checks run before anything is sent.</p></div>
+  page.innerHTML = `${pausedBanner(dlv.paused)}<div class="page-head"><div><h1>Outreach & nurturing</h1><p>AI drafts personalized messages; humans approve. Suppression, frequency caps and CAN-SPAM checks run before anything is sent.</p></div>
     ${can('rep') ? '<div class="right row"><button class="btn" id="runout">Draft for top qualified</button><button class="btn" id="runfu">Run follow-ups</button></div>' : ''}</div>
     <div class="bento"><div class="span-8"><div class="seg" style="margin-bottom:12px">${tabs.map(([k, l]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div id="olist">${rows.map(outreachCard).join('') || '<div class="card empty">Nothing here</div>'}</div></div>
@@ -612,6 +686,26 @@ VIEWS.settings = async (page) => {
       ${Object.entries(W).map(([k, v]) => `<div class="factor"><div>${esc(k)}</div><input type="range" min="0" max="40" value="${v}" data-w="${k}" ${can('admin') ? '' : 'disabled'} aria-label="${esc(k)} weight"><div class="num tiny" id="wv-${k}">${v}</div></div>`).join('')}
       <p class="tiny muted">Hot ≥ ${s.scoring.thresholds.hot}, warm ≥ ${s.scoring.thresholds.warm}, cold ≥ ${s.scoring.thresholds.cold}. Evidence gates always apply regardless of weights.</p>
       ${can('admin') ? '<button class="btn primary" id="savew">Save & re-score all</button>' : ''}</div>
+    <div class="card span-12"><header><h2>Deliverability</h2><span class="sub">Verification, automatic pause and warm-up</span></header>
+      <div class="form-grid">
+        <label class="f">Verify emails at approval<select data-dv="verifyBeforeApproval" data-type="bool" ${can('admin') ? '' : 'disabled'}><option value="true" ${s.deliverability.verifyBeforeApproval ? 'selected' : ''}>Yes</option><option value="false" ${s.deliverability.verifyBeforeApproval ? '' : 'selected'}>No</option></select></label>
+        <label class="f">Re-verify after (days)<input type="number" data-dv="reverifyDays" value="${s.deliverability.reverifyDays}" ${can('admin') ? '' : 'disabled'}></label>
+        <label class="f">Automatic pause<select data-dv="autoPause" data-type="bool" ${can('admin') ? '' : 'disabled'}><option value="true" ${s.deliverability.autoPause ? 'selected' : ''}>On</option><option value="false" ${s.deliverability.autoPause ? '' : 'selected'}>Off</option></select></label>
+        <label class="f">Max hard bounce rate (%)<input type="number" step="0.1" data-dv="maxBounceRate" value="${s.deliverability.maxBounceRate}" ${can('admin') ? '' : 'disabled'}></label>
+        <label class="f">Max spam complaint rate (%)<input type="number" step="0.01" data-dv="maxComplaintRate" value="${s.deliverability.maxComplaintRate}" ${can('admin') ? '' : 'disabled'}></label>
+        <label class="f">Window (days)<input type="number" data-dv="windowDays" value="${s.deliverability.windowDays}" ${can('admin') ? '' : 'disabled'}></label>
+        <label class="f">Min sends before bounce checks<input type="number" data-dv="minSample" value="${s.deliverability.minSample}" ${can('admin') ? '' : 'disabled'}></label>
+        <label class="f">Soft bounces before "risky"<input type="number" data-dv="softBounceLimit" value="${s.deliverability.softBounceLimit}" ${can('admin') ? '' : 'disabled'}></label>
+        <label class="f">DKIM selectors to check<input type="text" data-dv="dkimSelectors" data-type="list" value="${esc(s.deliverability.dkimSelectors.join(', '))}" ${can('admin') ? '' : 'disabled'}></label>
+      </div>
+      <h3 style="margin-top:14px">Warm-up for a new sending domain</h3>
+      <div class="form-grid" style="margin-top:6px">
+        <label class="f">Warm-up<select id="wu-enabled" ${can('admin') ? '' : 'disabled'}><option value="false">Off</option><option value="true" ${s.deliverability.warmup.enabled ? 'selected' : ''}>On${s.deliverability.warmup.startDate ? ` (since ${day(s.deliverability.warmup.startDate)})` : ''}</option></select></label>
+        <label class="f">Day-1 sends<input type="number" id="wu-start" value="${s.deliverability.warmup.startCap}" ${can('admin') ? '' : 'disabled'}></label>
+        <label class="f">Daily increase (%)<input type="number" id="wu-pct" value="${s.deliverability.warmup.dailyIncreasePct}" ${can('admin') ? '' : 'disabled'}></label>
+      </div>
+      <p class="tiny muted">The limit grows each day until it reaches the daily send cap (Outreach controls). Demo records never count.</p>
+      ${can('admin') ? '<button class="btn primary" id="save-dv" style="margin-top:12px">Save deliverability settings</button>' : ''}</div>
     <div class="card span-12"><header><h2>Speed to lead</h2><span class="sub">Response deadlines for high-intent moments</span></header>
       <div class="form-grid">
         <label class="f">Response deadlines<select id="sla-enabled" ${can('admin') ? '' : 'disabled'}><option value="true" ${s.sla.enabled ? 'selected' : ''}>On</option><option value="false" ${s.sla.enabled ? '' : 'selected'}>Off</option></select></label>
@@ -652,6 +746,13 @@ VIEWS.settings = async (page) => {
   $$('[data-save]', page).forEach((b) => (b.onclick = guard(async () => { await api(`/api/settings/${b.dataset.save}`, { method: 'PUT', body: collect(b.dataset.save) }); toast('Saved'); })));
   $$('[data-w]', page).forEach((r) => (r.oninput = () => { $(`#wv-${r.dataset.w}`).textContent = r.value; $('#wsum').textContent = `Total ${$$('[data-w]', page).reduce((a, x) => a + Number(x.value), 0)} / 100`; }));
   $$('[data-bh-day], [data-assign-role]', page).forEach((c) => c.addEventListener('change', () => c.parentElement.classList.toggle('on', c.checked)));
+  const sdv = $('#save-dv'); if (sdv) sdv.onclick = guard(async () => {
+    const body = { ...s.deliverability };
+    $$('[data-dv]', page).forEach((el) => { const k = el.dataset.dv; body[k] = el.dataset.type === 'bool' ? el.value === 'true' : el.dataset.type === 'list' ? el.value.split(/[\s,]+/).filter(Boolean) : Number(el.value); });
+    const on = $('#wu-enabled').value === 'true';
+    body.warmup = { ...s.deliverability.warmup, enabled: on, startDate: on ? s.deliverability.warmup.startDate : null, startCap: Number($('#wu-start').value), dailyIncreasePct: Number($('#wu-pct').value) };
+    await api('/api/settings/deliverability', { method: 'PUT', body }); toast('Deliverability settings saved'); VIEWS.settings(page);
+  });
   const ss = $('#save-sla'); if (ss) ss.onclick = guard(async () => {
     const targets = {};
     $$('[data-sla-target]', page).forEach((i) => { if (i.value !== '') targets[i.dataset.slaTarget] = Number(i.value); });

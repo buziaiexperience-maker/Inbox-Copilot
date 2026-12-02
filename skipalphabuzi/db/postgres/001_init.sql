@@ -40,6 +40,7 @@ CREATE TABLE businesses (
   digital_maturity text, tech jsonb NOT NULL DEFAULT '{}', profile jsonb NOT NULL DEFAULT '{}',
   sources text[] NOT NULL DEFAULT '{}', source_primary text, external_ids jsonb NOT NULL DEFAULT '{}',
   verification text NOT NULL DEFAULT 'unverified', is_demo boolean NOT NULL DEFAULT false, cache_expires_at timestamptz,
+  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','closed')), status_reason text, quality_score int,
   last_enriched_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ix_biz_geom ON businesses USING gist (geom);
@@ -53,6 +54,7 @@ CREATE INDEX ix_biz_industry ON businesses (industry, subindustry);
 CREATE TABLE contacts (
   id bigserial PRIMARY KEY, business_id bigint NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   name text, title text, email_enc text, email_hash text, phone_enc text, source text NOT NULL,
+  verify_status text NOT NULL DEFAULT 'unverified' CHECK (verify_status IN ('unverified','valid','risky','invalid','unknown')), verify_reason text, verified_at timestamptz, soft_bounces int NOT NULL DEFAULT 0,
   basis text NOT NULL DEFAULT 'verified', is_role_account boolean NOT NULL DEFAULT false, is_demo boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -107,10 +109,12 @@ CREATE TABLE outreach (
   status text NOT NULL DEFAULT 'pending_approval' CHECK (status IN ('pending_approval','blocked','approved','sent','rejected','cancelled')),
   compliance jsonb NOT NULL DEFAULT '{}', approved_by bigint REFERENCES users(id), approved_at timestamptz,
   sent_at timestamptz, provider_ref text, response text, response_text text, response_at timestamptz,
+  delivery_status text, delivered_at timestamptz, bounce_type text CHECK (bounce_type IN ('hard','soft')), bounced_at timestamptz, complained_at timestamptz,
   is_demo boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(),
   CHECK (status <> 'sent' OR approved_at IS NOT NULL)
 );
 CREATE INDEX ix_out_status ON outreach (status);
+CREATE INDEX ix_out_provider ON outreach (provider_ref);
 
 CREATE TABLE suppression (email_hash text PRIMARY KEY, reason text NOT NULL, source text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE costs (id bigserial PRIMARY KEY, category text NOT NULL, amount numeric NOT NULL, note text, campaign_id bigint REFERENCES campaigns(id), is_demo boolean NOT NULL DEFAULT false, at timestamptz NOT NULL DEFAULT now());

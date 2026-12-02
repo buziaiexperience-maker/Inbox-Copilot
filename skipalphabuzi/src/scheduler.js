@@ -40,6 +40,7 @@ export function startScheduler() {
     await runAgent('geo_research', 'schedule');
     await runAgent('scheduling', 'schedule');
     await runAgent('conversion', 'schedule');
+    await runAgent('data_quality', 'schedule');
     retentionPurge();
   });
   console.log(`[scheduler] ${jobs.length} jobs scheduled (${config.tz})`);

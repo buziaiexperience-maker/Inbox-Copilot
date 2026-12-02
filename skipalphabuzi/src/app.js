@@ -7,7 +7,7 @@ import { all, one, insert, update, run, J, now, getSettings, saveSetting, DEFAUL
 import { hashPassword, verifyPassword, signSession, verifySession, rateLimiter, decrypt, emailHash, isEmail } from './security.js';
 import { INDUSTRIES, SIZE_BANDS, industryLabel } from './industries.js';
 import { SIGNAL_TYPES, CATEGORY_LABELS, recordSignal } from './signals.js';
-import { STAGES, moveStage, forecast, logActivity } from './pipeline.js';
+import { STAGES, moveStage, forecast, logActivity, applyEvent } from './pipeline.js';
 import { RADIUS_OPTIONS, resolveZip } from './geo.js';
 import { rescoreLead, rescoreAll } from './scoring.js';
 import { discover, providerStatus, processLead, addContact, ingestRecord } from './discovery.js';
@@ -20,6 +20,8 @@ import { submitInbound, chatTurn, landingContent, priceEstimate } from './inboun
 import { abResults, insights, invalidateLearning } from './learning.js';
 import { startScheduler } from './scheduler.js';
 import { slaQueue, slaStats, markResponded, checkSlas, CHANNELS, BUCKETS } from './sla.js';
+import { handleEmailEvent, verifySvix, sendingHealth, domainHealth, resumeSending, pauseSending, effectiveDailyCap, verifyContact, verifyStaleContacts, checkCircuit } from './deliverability.js';
+import { qualityReport, qualityScore, markClosed, reopenBusiness } from './dataquality.js';
 
 const ROLES = ['viewer', 'rep', 'manager', 'admin'];
 const atLeast = (role) => (req, res, next) => (ROLES.indexOf(req.user?.role) >= ROLES.indexOf(role) ? next() : res.status(403).json({ error: `Requires ${role} role` }));
@@ -35,7 +37,8 @@ export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  // Keep the raw body for webhook signature checks.
+  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if (req.url.startsWith('/webhooks/')) req.rawBody = buf.toString('utf8'); } }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': req.path.startsWith('/l/') ? 'SAMEORIGIN' : 'DENY' });
@@ -88,6 +91,16 @@ export function createApp() {
     if (!id && isEmail(fromEmail)) id = one(`SELECT o.id FROM outreach o JOIN contacts c ON c.id = o.contact_id WHERE c.email_hash = ? AND o.status = 'sent' ORDER BY o.sent_at DESC`, emailHash(fromEmail))?.id;
     if (!id) return res.status(404).json({ error: 'No matching sent outreach' });
     res.json(await recordResponse(id, String(text || ''), { actor: 'webhook' }));
+  }));
+  // Delivery events: Resend webhooks (Svix-signed with RESEND_WEBHOOK_SECRET) or the generic
+  // format { event: bounce|complaint|delivered, providerRef|email, bounceType: hard|soft } with x-api-key.
+  app.post('/webhooks/email-events', h(async (req, res) => {
+    const signed = config.resendWebhookSecret && verifySvix(req.rawBody || '', req.headers, config.resendWebhookSecret);
+    const keyed = config.ingestApiKey && req.get('x-api-key') && crypto.timingSafeEqual(crypto.createHash('sha256').update(req.get('x-api-key')).digest(), crypto.createHash('sha256').update(config.ingestApiKey).digest());
+    if (!signed && !keyed) return res.status(401).json({ error: 'Invalid signature or x-api-key' });
+    const events = Array.isArray(req.body) ? req.body.slice(0, 500) : [req.body];
+    const results = events.map((e) => handleEmailEvent(e, { applyEvent, logActivity, suppress }));
+    res.json(results.length === 1 ? results[0] : results);
   }));
   app.post('/webhooks/booking', apiKey, h(async (req, res) => {
     const { email, at, name, business } = req.body || {};
@@ -167,7 +180,8 @@ export function createApp() {
     const reveal = ROLES.indexOf(req.user.role) >= ROLES.indexOf('rep');
     res.json({
       lead: { ...l, score_breakdown: J(l.score_breakdown, {}) },
-      business: { ...b, tech: J(b.tech, {}), profile: J(b.profile, {}), sources: J(b.sources, []), external_ids: J(b.external_ids, {}), industryLabel: industryLabel(b.industry) },
+      business: { ...b, tech: J(b.tech, {}), profile: J(b.profile, {}), sources: J(b.sources, []), external_ids: J(b.external_ids, {}), industryLabel: industryLabel(b.industry),
+        quality: qualityScore(b, all('SELECT email_hash, verify_status FROM contacts WHERE business_id = ?', b.id)) },
       signals: all('SELECT * FROM signals WHERE business_id = ? ORDER BY observed_at DESC', b.id),
       contacts: all('SELECT * FROM contacts WHERE business_id = ?', b.id).map(({ email_enc, phone_enc, email_hash, ...c }) => ({ ...c, email: reveal ? decrypt(email_enc) : email_enc ? '•••' : null, phone: reveal ? decrypt(phone_enc) : null, suppressed: Boolean(email_hash && one('SELECT 1 FROM suppression WHERE email_hash = ?', email_hash)) })),
       activities: all('SELECT * FROM activities WHERE lead_id = ? ORDER BY at DESC, id DESC LIMIT 100', l.id),
@@ -335,6 +349,14 @@ export function createApp() {
       if (Math.round(sum) !== 100) throw new Error(`Scoring weights must add up to 100 (now ${sum})`);
     }
     const next = { ...getSettings()[g], ...req.body };
+    if (g === 'deliverability') {
+      // Pause state and check results are system-managed; use the pause/resume endpoints.
+      const cur = getSettings().deliverability;
+      Object.assign(next, { pausedAt: cur.pausedAt, pauseReason: cur.pauseReason, lastDomainCheck: cur.lastDomainCheck });
+      for (const k of ['maxBounceRate', 'maxComplaintRate', 'minSample', 'windowDays', 'reverifyDays', 'softBounceLimit'])
+        if (!(Number(next[k]) > 0)) throw new Error(`${k} must be a positive number`);
+      if (next.warmup?.enabled && !next.warmup.startDate) next.warmup = { ...next.warmup, startDate: now() };
+    }
     if (g === 'sla') {
       const t = next.targets || {};
       for (const [k, v] of Object.entries(t)) if (!SIGNAL_TYPES[k] || !(Number(v) > 0) || Number(v) > 10080) throw new Error(`Invalid response target for ${k}`);
@@ -348,6 +370,26 @@ export function createApp() {
     if (g === 'automation') startScheduler();
     res.json(getSettings()[g]);
   }));
+  // ---------- deliverability & data quality ----------
+  app.get('/api/deliverability', (req, res) => {
+    const s = getSettings();
+    res.json({ paused: s.deliverability.pausedAt ? { at: s.deliverability.pausedAt, reason: s.deliverability.pauseReason } : null,
+      health: sendingHealth({ demo: req.query.demo }), liveHealth: sendingHealth({ demo: 'exclude' }), cap: effectiveDailyCap(s),
+      sentToday: one(`SELECT COUNT(*) n FROM outreach WHERE status = 'sent' AND step >= 1 AND is_demo = 0 AND sent_at >= ?`, new Date().toISOString().slice(0, 10)).n,
+      domain: s.deliverability.lastDomainCheck, provider: s.outreach.provider === 'resend' && config.resendKey ? 'resend' : 'manual',
+      webhook: { url: `${config.publicBaseUrl}/webhooks/email-events`, signed: Boolean(config.resendWebhookSecret), apiKey: Boolean(config.ingestApiKey) },
+      recent: all(`SELECT o.id, o.lead_id, o.subject, o.delivery_status, o.bounce_type, o.bounced_at, o.complained_at, o.is_demo, b.name FROM outreach o JOIN leads l ON l.id = o.lead_id JOIN businesses b ON b.id = l.business_id
+        WHERE o.bounce_type IS NOT NULL OR o.complained_at IS NOT NULL ORDER BY COALESCE(o.complained_at, o.bounced_at) DESC LIMIT 25`) });
+  });
+  app.post('/api/deliverability/domain-check', mgr, h(async (_q, res) => res.json(await domainHealth())));
+  app.post('/api/deliverability/resume', admin, h((req, res) => { resumeSending(req.user); res.json({ ok: true }); }));
+  app.post('/api/deliverability/pause', admin, h((req, res) => { pauseSending(String(req.body?.reason || `Paused manually by ${req.user.email}`).slice(0, 300), req.user.email); res.json({ ok: true }); }));
+  app.get('/api/data-quality', (req, res) => res.json(qualityReport({ demo: req.query.demo })));
+  app.post('/api/data-quality/verify', rep, h(async (req, res) => res.json(await verifyStaleContacts({ limit: Math.min(500, Number(req.body?.limit) || 200) }))));
+  app.post('/api/contacts/:id/verify', rep, h(async (req, res) => { const r = await verifyContact(Number(req.params.id)); if (!r) throw Object.assign(new Error('Contact has no email'), { status: 404 }); const c = one('SELECT business_id FROM contacts WHERE id = ?', req.params.id); const l = one('SELECT id FROM leads WHERE business_id = ?', c.business_id); if (l) rescoreLead(l.id); res.json(r); }));
+  app.post('/api/businesses/:id/close', rep, h((req, res) => res.json(markClosed(Number(req.params.id), String(req.body?.reason || 'Closed').slice(0, 200), req.user.email))));
+  app.post('/api/businesses/:id/reopen', rep, h((req, res) => res.json(reopenBusiness(Number(req.params.id), req.user.email))));
+
   // ---------- speed to lead ----------
   app.get('/api/sla/queue', (req, res) => res.json(slaQueue({ demo: req.query.demo })));
   app.get('/api/sla/stats', (req, res) => res.json(slaStats({ demo: req.query.demo, from: req.query.from })));

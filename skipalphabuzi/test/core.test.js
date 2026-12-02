@@ -9,6 +9,7 @@ process.env.DEMO = '1';
 process.env.SCHEDULER = '0';
 process.env.WEBSITE_AUDIT = '0';
 process.env.OSM_ENABLED = '0';
+process.env.EMAIL_VERIFY = '0'; // no live DNS in tests (deliverability tests mock it)
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.GOOGLE_PLACES_API_KEY;
 
@@ -89,7 +90,8 @@ test('provider parsers: OSM and Google Places', () => {
   assert.match(osm.buildQuery({ center: { lat: 35, lng: -78 }, radiusMi: 10, industries: ['healthcare'] }), /amenity"="dentist/);
   const g = gp.parse({ id: 'abc', displayName: { text: 'Acme' }, location: { latitude: 1, longitude: 2 }, types: ['plumber'], businessStatus: 'OPERATIONAL', addressComponents: [{ types: ['postal_code'], longText: '27601' }] });
   assert.equal(g.zip, '27601'); assert.equal(g.cacheDays, 30);
-  assert.equal(gp.parse({ id: 'x', businessStatus: 'CLOSED_PERMANENTLY' }), null);
+  assert.match(gp.parse({ id: 'x', displayName: { text: 'Gone' }, businessStatus: 'CLOSED_PERMANENTLY' }).closed, /Permanently closed/);
+  assert.equal(gp.parse({ id: 'y', businessStatus: 'CLOSED_TEMPORARILY' }), null);
 });
 
 test('dedupe merges the same business from two sources', () => {

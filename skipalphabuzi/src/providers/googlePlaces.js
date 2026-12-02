@@ -11,7 +11,9 @@ export const COST_PER_REQUEST = 0.035; // USD, Nearby/Text Search (Pro fields), 
 const FIELDS = 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.websiteUri,places.nationalPhoneNumber,places.businessStatus,places.addressComponents,places.primaryTypeDisplayName';
 
 export function parse(p) {
-  if (p.businessStatus && p.businessStatus !== 'OPERATIONAL') return null;
+  // Closed places are returned flagged so an existing record can be marked closed; new closed places are skipped.
+  const closed = p.businessStatus === 'CLOSED_PERMANENTLY' ? 'Permanently closed (Google Places)' : null;
+  if (p.businessStatus && p.businessStatus !== 'OPERATIONAL' && !closed) return null;
   const comp = (type) => p.addressComponents?.find((c) => c.types?.includes(type));
   return {
     externalId: `gplaces:${p.id}`, name: p.displayName?.text || '', description: p.primaryTypeDisplayName?.text || '',
@@ -19,7 +21,7 @@ export function parse(p) {
     county: comp('administrative_area_level_2')?.longText?.replace(/ County$/, '') || null, zip: comp('postal_code')?.longText || null,
     lat: p.location?.latitude, lng: p.location?.longitude, phone: p.nationalPhoneNumber || null, website: p.websiteUri || null,
     googleTypes: p.types || [], source: 'google_places', sourceUrl: `https://www.google.com/maps/place/?q=place_id:${p.id}`,
-    cacheDays: 30, isDemo: false, signals: [], contacts: []
+    cacheDays: 30, isDemo: false, signals: [], contacts: [], closed
   };
 }
 

@@ -19,7 +19,7 @@ outreach for human approval, and learns from what actually converts.
 cd skipalphabuzi
 npm install
 npm run demo                # http://localhost:4000 — admin@skipalphabuzi.local / demo
-npm test                    # 26 tests: scoring gates, dedupe, compliance, RBAC, assistant, inbound, speed to lead
+npm test                    # 36 tests: scoring, dedupe, compliance, RBAC, assistant, inbound, speed to lead, deliverability
 ```
 
 For real use: copy `.env.example` to `.env`, set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`,
@@ -40,6 +40,7 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 | **Enrichment** | Profile where each field is labeled Verified / Estimate / AI inference / Unknown; pain points, recommended services and outreach strategy (Claude or rules) |
 | **Scoring** | 10 weighted factors (configurable, sum 100), time-decayed signals, evidence gates (warm/hot need intent or engagement), full explanation + next best action, auto re-score on new evidence |
 | **Speed to lead** | Response deadlines per signal type (e.g. consultation request 5 min, positive reply 1 h), optional business hours, least-loaded auto-assignment, live countdowns, escalation to managers with urgent tasks, admin-approved instant acknowledgement (never counts as a response), conversion by response time, per-owner response stats |
+| **Deliverability & data quality** | Email checks before approval (format, disposable domains, mail server), bounce/complaint webhooks (Resend, signature-verified, or generic) that suppress bad addresses and complainers, automatic pause when hard-bounce or spam-complaint rates exceed limits, warm-up send ramp, sending-domain checks (SPF, DKIM, DMARC, MX, one-click unsubscribe), 0–100 record quality score, closed-business detection |
 | **Pipeline** | 13-stage drag-and-drop Kanban, event-driven auto-progression (forward-only), manual pinning, required lost reasons, values, owners, tasks, timelines, stalled alerts, probability-weighted forecast |
 | **Outreach** | Personalized drafts from real signals, compliance gate (CAN-SPAM address, unsubscribe, suppression, frequency caps), manager approval, manual or Resend sending, reply classification, auto-stop on decline/opt-out, follow-up sequences, A/B variants with significance testing |
 | **Inbound** | Embeddable widget for any site incl. B12: consultation, booking, assessment (with score), pricing calculator, resource download, newsletter, AI chat qualifier; industry × ZIP landing pages; consent + UTM capture; auto-enrich and route |
@@ -64,6 +65,7 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 - [User journeys, roadmap, operating costs](docs/PLAN.md)
 - [Security, privacy & compliance](docs/COMPLIANCE.md)
 - [Speed to lead](docs/SPEED-TO-LEAD.md)
+- [Deliverability & data quality](docs/DELIVERABILITY.md)
 
 ## API overview
 
@@ -75,4 +77,4 @@ Authenticated (cookie session): `/api/sla/queue`, `/api/sla/stats`, `/api/leads/
 
 Public: `/api/public/inbound/:form`, `/api/public/chat`, `/api/public/estimate`, `/embed.js`,
 `/l/:industry/:zip`, `/u/:lead/:contact/:token` (unsubscribe).
-Webhooks (`x-api-key`): `/webhooks/signals`, `/webhooks/email-reply`, `/webhooks/booking`.
+Webhooks (`x-api-key`): `/webhooks/signals`, `/webhooks/email-reply`, `/webhooks/booking`, `/webhooks/email-events` (also accepts Resend's signed webhooks).

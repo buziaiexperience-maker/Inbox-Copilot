@@ -12,6 +12,8 @@ import * as demo from './providers/demo.js';
 import * as osm from './providers/osm.js';
 import * as gplaces from './providers/googlePlaces.js';
 import { config } from './config.js';
+import { verifyStaleContacts } from './deliverability.js';
+import { markClosed } from './dataquality.js';
 
 export const PROVIDERS = { demo, osm, google_places: gplaces };
 export function providerStatus() {
@@ -143,6 +145,7 @@ export async function processLead(leadId, opts = {}) {
   const b = one('SELECT * FROM businesses WHERE id = ?', lead.business_id);
   const settings = getSettings();
   await enrichBusiness(b.id, opts);
+  await verifyStaleContacts({ businessId: b.id, limit: 10 });
   const fresh = one('SELECT * FROM businesses WHERE id = ?', b.id);
   const tech = J(fresh.tech, {});
   const verified = fresh.verification === 'verified' || (fresh.is_demo && fresh.phone && fresh.address) || tech.reachable === true || fresh.source_primary === 'google_places';
@@ -177,6 +180,11 @@ export async function discover({ territory = null, area = null, industries = [],
         await new Promise((r) => setImmediate(r)); // keep the server responsive during long runs
         stats.found++;
         if (!a.contains({ ...rec, zip: rec.zip || nearestKnownZip(rec)?.zip })) { stats.outside++; continue; }
+        if (rec.closed) {
+          const dup = findDuplicate({ ...rec, zip: rec.zip || nearestKnownZip(rec)?.zip });
+          if (dup && one('SELECT status FROM businesses WHERE id = ?', dup.id).status !== 'closed') { markClosed(dup.id, rec.closed, `provider:${rec.source}`); stats.closedDetected = (stats.closedDetected || 0) + 1; }
+          continue;
+        }
         const r = ingestRecord(rec, { territory, center: a.center, refLabel: a.label });
         if (!r) continue;
         if (!r.created) { stats.duplicates++; continue; }

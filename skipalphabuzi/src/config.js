@@ -27,6 +27,9 @@ export const config = {
   osmEnabled: bool(env.OSM_ENABLED, true),
   overpassUrl: env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
   resendKey: env.RESEND_API_KEY || '',
+  resendWebhookSecret: env.RESEND_WEBHOOK_SECRET || '',
+  // MX lookups for email verification (set 0 where DNS is unavailable)
+  emailVerify: bool(env.EMAIL_VERIFY, true),
   ingestApiKey: env.INGEST_API_KEY || '',
   tz: env.TZ || 'America/New_York',
   schedulerEnabled: bool(env.SCHEDULER, true),

@@ -10,6 +10,7 @@ import { moveStage } from './pipeline.js';
 import { rescoreAll } from './scoring.js';
 import { submitInbound } from './inbound.js';
 import { invalidateLearning } from './learning.js';
+import { domainHealth } from './deliverability.js';
 
 export function ensureAdmin() {
   if (one('SELECT 1 FROM users')) return null;
@@ -122,10 +123,12 @@ export async function seedDemo() {
     insert('costs', { category: 'email_platform', amount: 20, note: 'Email sending plan (demo)', is_demo: 1, at: new Date(Date.now() - d * 7 * DAY).toISOString() });
     insert('costs', { category: 'ai', amount: 6.2, note: 'AI model usage (demo)', is_demo: 1, at: new Date(Date.now() - d * 7 * DAY).toISOString() });
   }
+  simulateDemoDelivery();
   run('DELETE FROM notifications');
   invalidateLearning();
   rescoreAll();
-  for (const a of ['geo_research', 'classification', 'intent', 'qualification', 'scheduling', 'conversion', 'follow_up']) await runAgent(a, 'seed');
+  for (const a of ['geo_research', 'classification', 'intent', 'qualification', 'scheduling', 'conversion', 'follow_up', 'data_quality']) await runAgent(a, 'seed');
+  await domainHealth();
   run('UPDATE agent_runs SET is_demo = 1');
   run('UPDATE notifications SET read = 1');
   insert('notifications', { type: 'info', title: 'Demo workspace ready', body: 'All businesses, signals and results here are synthetic demo data.' });
@@ -164,5 +167,29 @@ function backfillDemoSlas() {
       response_channel: responded ? ['call', 'email', 'email', 'meeting'][g.lead_id % 4] : null, responder: responded ? 'demo' : null,
       breached_at: !responded && due < Date.now() ? new Date(due).toISOString() : null });
     if (responded) insert('activities', { lead_id: g.lead_id, type: 'response_logged', detail: 'Responded (synthetic demo history)', actor: 'demo', is_demo: 1, at: new Date(at).toISOString() });
+  }
+}
+
+/**
+ * Synthetic delivery outcomes for simulated demo sends: delivered, plus one hard bounce, one soft
+ * bounce, and two businesses whose websites failed twice ("may have closed"). Demo outcomes never
+ * affect the real sending pause, which only looks at non-demo sends.
+ */
+function simulateDemoDelivery() {
+  const sent = all(`SELECT id, contact_id, lead_id, sent_at FROM outreach WHERE is_demo = 1 AND status = 'sent' ORDER BY step DESC, id`);
+  sent.forEach((o, i) => {
+    const at = new Date(new Date(o.sent_at).getTime() + 90e3).toISOString();
+    if (i === 7) {
+      run(`UPDATE outreach SET delivery_status = 'bounced', bounce_type = 'hard', bounced_at = ? WHERE id = ?`, at, o.id);
+      if (o.contact_id) run(`UPDATE contacts SET verify_status = 'invalid', verify_reason = 'Hard bounce', verified_at = ? WHERE id = ?`, at, o.contact_id);
+      insert('activities', { lead_id: o.lead_id, type: 'email_bounced', detail: 'Hard bounce — address marked invalid and suppressed (synthetic)', actor: 'provider', is_demo: 1, at });
+    } else if (i === 19) {
+      run(`UPDATE outreach SET delivery_status = 'bounced', bounce_type = 'soft', bounced_at = ? WHERE id = ?`, at, o.id);
+      if (o.contact_id) run('UPDATE contacts SET soft_bounces = 1 WHERE id = ?', o.contact_id);
+    } else run(`UPDATE outreach SET delivery_status = 'delivered', delivered_at = ? WHERE id = ?`, at, o.id);
+  });
+  for (const b of all(`SELECT id, tech FROM businesses WHERE is_demo = 1 AND website IS NOT NULL ORDER BY id LIMIT 2 OFFSET 40`)) {
+    const tech = { ...(JSON.parse(b.tech || '{}')), checked: true, reachable: false, unreachableStreak: 2, error: 'Site did not respond (synthetic)' };
+    run('UPDATE businesses SET tech = ? WHERE id = ?', JSON.stringify(tech), b.id);
   }
 }
