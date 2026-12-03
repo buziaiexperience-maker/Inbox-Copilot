@@ -711,7 +711,8 @@ VIEWS.targeting = async (page) => {
         <div class="row" style="align-self:end"><button class="btn primary">Save territory</button></div></form></details>` : ''}</div>
     <div class="card span-5"><header><h2>Quick discovery</h2></header><p class="tiny muted">Searches the enabled providers (${state.meta.providers.filter((p) => p.enabled && p.configured).map((p) => esc(p.label)).join(', ') || 'none configured'}) without saving a territory.</p>
       <form id="qd" class="form-grid"><label class="f">ZIP<input type="text" name="zip" required placeholder="27610"></label><label class="f">Radius<select name="radius_mi">${radiusOpts(25)}</select></label><label class="f">Industry<select name="industry">${industryOpts()}</select></label><label class="f">Target<input type="number" name="target" value="25" min="1" max="100"></label><div class="row" style="align-self:end"><button class="btn primary" ${can('rep') ? '' : 'disabled'}>Discover</button></div></form><div id="qdres" class="tiny" style="margin-top:8px"></div>
-      <h3 style="margin-top:16px">Data providers</h3>${state.meta.providers.map((p) => `<div class="row tiny" style="padding:3px 0"><span class="badge ${p.configured ? 'ok' : 'neutral'}">${p.configured ? 'ready' : 'not configured'}</span>${esc(p.label)}${p.enabled ? '' : ' <span class="muted">(disabled in settings)</span>'}</div>`).join('')}</div>
+      <h3 style="margin-top:16px">Data providers</h3>${state.meta.providers.map((p) => `<div class="row tiny" style="padding:3px 0"><span class="badge ${p.configured ? 'ok' : 'neutral'}">${p.configured ? 'ready' : 'not configured'}</span>${esc(p.label)}${p.enabled ? '' : ' <span class="muted">(disabled in settings)</span>'}</div>`).join('')}
+      ${can('manager') ? '<button class="btn sm" id="ptest" style="margin-top:8px">Test connections</button><div id="ptestres" class="tiny" style="margin-top:6px"></div>' : ''}</div>
     <div class="card span-12"><header><h2>Ideal Customer Profiles</h2><span class="sub">Industry is required; size, age, distance and needs add fit</span></header>
       <div class="tbl-wrap"><table><tr><th>ICP</th><th>Industries</th><th>Size</th><th>Years</th><th>Max distance</th><th>Needs it solves</th><th class="n">Deal value</th><th></th></tr>
       ${icps.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.product || '')}</div></td><td class="tiny">${i.industries.map((k) => esc(state.meta.industries.find((x) => x.key === k)?.label || k)).join(', ')}</td><td>${i.min_employees ?? 0}–${i.max_employees ?? '∞'}</td><td>${i.min_years ?? 0}–${i.max_years ?? '∞'}</td><td>${i.max_distance_mi ? `${i.max_distance_mi} mi` : '—'}</td><td class="tiny">${i.needs.map((n) => esc(state.meta.signalTypes[n]?.label || n)).join(', ')}</td><td class="n">${money(i.deal_value)}</td><td>${can('manager') ? `<button class="btn sm ghost danger" data-delicp="${i.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div>
@@ -740,11 +741,17 @@ VIEWS.targeting = async (page) => {
     await post('/api/icps', { name: f.name, product: f.product, industries: multi(icpf, 'industries'), needs: multi(icpf, 'needs'), min_employees: n(f.min_employees), max_employees: n(f.max_employees), min_years: n(f.min_years), max_years: n(f.max_years), max_distance_mi: n(f.max_distance_mi), deal_value: n(f.deal_value) });
     toast('ICP saved; all leads re-scored'); VIEWS.targeting(page);
   });
+  const pt = $('#ptest'); if (pt) pt.onclick = guard(async () => {
+    pt.disabled = true; pt.textContent = 'Testing…'; $('#ptestres').textContent = 'Contacting each data server from your server (up to 20 seconds)…';
+    const r = await post('/api/providers/test');
+    $('#ptestres').innerHTML = `${r.osm.map((x) => `<div>${x.ok ? '<span class="badge ok">✓ reachable</span>' : '<span class="badge err">✕ failed</span>'} OpenStreetMap · ${esc(x.server)} · ${x.ms} ms${x.error ? ` — ${esc(x.error)}` : ''}</div>`).join('')}${r.google ? `<div>${r.google.ok ? '<span class="badge ok">✓ reachable</span>' : '<span class="badge err">✕ failed</span>'} Google Places · ${r.google.ms} ms${r.google.error ? ` — ${esc(r.google.error)}` : ''}</div>` : ''}`;
+    pt.disabled = false; pt.textContent = 'Test connections';
+  });
   $('#qd').onsubmit = guard(async (e) => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
     $('#qdres').textContent = 'Searching providers…';
     const r = await post('/api/discover', { zip: f.zip, radius_mi: Number(f.radius_mi), industries: f.industry ? [f.industry] : [], target: Number(f.target) });
-    $('#qdres').innerHTML = `Checked <b>${r.found}</b> listings · <b>${r.new}</b> new (${r.qualifiedNew} above quality threshold, ${r.belowThreshold} below) · ${r.duplicates} duplicates merged · ${r.outside} outside area${r.errors.length ? `<div class="callout warn" style="margin-top:6px">${r.errors.map(esc).join('<br>')}</div>` : ''} <a href="#/prospects" id="seeit">See prospects →</a>`;
+    $('#qdres').innerHTML = `Checked <b>${r.found}</b> listings · <b>${r.new}</b> new (${r.qualifiedNew} above quality threshold, ${r.belowThreshold} below) · ${r.duplicates} duplicates merged · ${r.outside} outside area${r.notes?.length ? `<div class="tiny muted">${r.notes.map(esc).join('<br>')}</div>` : ''}${r.errors.length ? `<div class="callout warn" style="margin-top:6px">${r.errors.map(esc).join('<br>')}</div>` : ''} <a href="#/prospects" id="seeit">See prospects →</a>`;
     $('#seeit').onclick = () => { state.prospectQuery = { zip: f.zip, radius: f.radius_mi, industry: f.industry }; };
   });
 };

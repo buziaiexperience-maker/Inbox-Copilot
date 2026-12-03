@@ -189,7 +189,8 @@ export async function discover({ territory = null, area = null, industries = [],
       try { recs = await p.search({ center: s.center, radiusMi: s.radiusMi, industries: inds, limit: Math.max(60, target * 3) }, fetchImpl); }
       catch (e) { stats.errors.push(`${p.name}: ${e.message}`); continue; }
       if (p.name === 'google_places' && recs.requests) insert('costs', { category: 'data_provider', source: 'google_places', amount: recs.requests * gplaces.COST_PER_REQUEST, note: `Google Places ×${recs.requests}` });
-      stats.providers.push({ provider: p.name, results: recs.length });
+      stats.providers.push({ provider: p.name, results: recs.length, server: recs.server });
+      if (recs.notes) stats.notes = [...(stats.notes || []), ...recs.notes];
       for (const rec of recs) {
         await new Promise((r) => setImmediate(r)); // keep the server responsive during long runs
         stats.found++;

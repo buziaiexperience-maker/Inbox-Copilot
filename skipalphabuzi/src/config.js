@@ -25,6 +25,7 @@ export const config = {
   anthropicModel: env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
   googlePlacesKey: env.GOOGLE_PLACES_API_KEY || '',
   osmEnabled: bool(env.OSM_ENABLED, true),
+  // Primary Overpass server; public mirrors are tried automatically if it fails (see providers/osm.js).
   overpassUrl: env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
   resendKey: env.RESEND_API_KEY || '',
   resendWebhookSecret: env.RESEND_WEBHOOK_SECRET || '',

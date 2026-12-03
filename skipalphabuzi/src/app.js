@@ -373,6 +373,19 @@ export function createApp() {
     res.json(getSettings()[g]);
   }));
   app.get('/api/setup', mgr, (_q, res) => res.json(setupStatus()));
+  // Live connectivity check from this server to each data provider.
+  app.post('/api/providers/test', mgr, h(async (_q, res) => {
+    const osm = config.osmEnabled ? await (await import('./providers/osm.js')).ping() : [];
+    let google = null;
+    if (config.googlePlacesKey) {
+      const t0 = Date.now();
+      try {
+        const r = await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': config.googlePlacesKey, 'X-Goog-FieldMask': 'places.id' }, body: JSON.stringify({ textQuery: 'dentist in Raleigh NC', pageSize: 1 }), signal: AbortSignal.timeout(15000) });
+        google = { ok: r.ok, ms: Date.now() - t0, error: r.ok ? null : `HTTP ${r.status}: ${(await r.text()).slice(0, 160)}` };
+      } catch (e) { google = { ok: false, ms: Date.now() - t0, error: e.cause?.code || e.message }; }
+    }
+    res.json({ osm, google });
+  }));
 
   // ---------- closed-loop revenue ----------
   app.get('/api/revenue', (req, res) => {

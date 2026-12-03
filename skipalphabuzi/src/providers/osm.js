@@ -44,13 +44,53 @@ export function parse(el) {
   };
 }
 
+// Public Overpass instances. If one refuses, is overloaded or unreachable, the next is tried.
+export const MIRRORS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+const endpoints = () => [...new Set([config.overpassUrl, ...MIRRORS])];
+const UA = 'SkipAlphaBuzi/0.1 (local business discovery; low volume; respects Overpass fair use)';
+
+/** Turn Node's opaque "fetch failed" into the real reason (DNS, reset, TLS, timeout…). */
+export function describeError(e) {
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'timed out';
+  const c = e?.cause;
+  const code = c?.code || c?.errno || '';
+  const msg = c?.message || e?.message || String(e);
+  return [code, msg].filter(Boolean).join(': ').slice(0, 160);
+}
+
+async function post(url, query, fetchImpl, timeoutMs) {
+  const r = await fetchImpl(url, {
+    method: 'POST', body: new URLSearchParams({ data: query }),
+    headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+  const text = await r.text();
+  try { return JSON.parse(text); } catch { throw new Error(`not JSON (${text.slice(0, 60).replace(/\s+/g, ' ')})`); }
+}
+
 export async function search(params, fetchImpl = fetch) {
   const q = buildQuery(params);
-  const r = await fetchImpl(config.overpassUrl, {
-    method: 'POST', body: new URLSearchParams({ data: q }),
-    headers: { 'User-Agent': 'SkipAlphaBuzi/0.1 (lead discovery; respects Overpass fair use)' }, signal: AbortSignal.timeout(70000)
-  });
-  if (!r.ok) throw new Error(`Overpass HTTP ${r.status}`);
-  const j = await r.json();
-  return (j.elements || []).map(parse).filter(Boolean).slice(0, params.limit || 200);
+  const failures = [];
+  for (const url of endpoints()) {
+    try {
+      const j = await post(url, q, fetchImpl, 70000);
+      const out = (j.elements || []).map(parse).filter(Boolean).slice(0, params.limit || 200);
+      out.server = new URL(url).host;
+      if (failures.length) out.notes = [`OpenStreetMap: used ${out.server} after ${failures.join('; ')}`];
+      return out;
+    } catch (e) {
+      failures.push(`${new URL(url).host} ${e.status ? `HTTP ${e.status}` : describeError(e)}`);
+    }
+  }
+  throw new Error(`all OpenStreetMap servers failed — ${failures.join('; ')}`);
+}
+
+/** Connectivity check for the Go live / Territories page: a tiny query against each server. */
+export async function ping(fetchImpl = fetch) {
+  const q = '[out:json][timeout:15];node(around:200,35.7796,-78.6382)["amenity"];out ids 1;';
+  return Promise.all(endpoints().map(async (url) => {
+    const t0 = Date.now();
+    try { await post(url, q, fetchImpl, 20000); return { server: new URL(url).host, ok: true, ms: Date.now() - t0 }; }
+    catch (e) { return { server: new URL(url).host, ok: false, ms: Date.now() - t0, error: e.status ? `HTTP ${e.status}` : describeError(e) }; }
+  }));
 }

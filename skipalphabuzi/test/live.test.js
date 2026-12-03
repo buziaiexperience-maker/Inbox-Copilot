@@ -144,3 +144,23 @@ test('go-live checklist: detects a mounted disk, flags missing setup', async () 
   assert.equal(s.ready, false);
   assert.ok(s.blockers.includes('Company details'));
 });
+
+test('OpenStreetMap: falls back to a mirror when the main server is unreachable, and explains why', async () => {
+  const osm = await import('../src/providers/osm.js');
+  const tried = [];
+  const flaky = async (url) => {
+    tried.push(new URL(url).host);
+    if (url.includes('overpass-api.de')) throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) });
+    if (url.includes('private.coffee')) return { ok: false, status: 429, text: async () => 'rate limited' };
+    return { ok: true, status: 200, text: async () => JSON.stringify(OVERPASS) };
+  };
+  const recs = await osm.search({ center: { lat: 35.7448, lng: -78.5655 }, radiusMi: 10 }, flaky);
+  assert.deepEqual(tried.slice(0, 3), ['overpass-api.de', 'overpass.private.coffee', 'overpass.kumi.systems']);
+  assert.equal(recs.length, 4);
+  assert.equal(recs.server, 'overpass.kumi.systems');
+  assert.match(recs.notes[0], /overpass-api\.de ECONNRESET: read ECONNRESET; overpass\.private\.coffee HTTP 429/);
+  const dead = async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) }); };
+  await assert.rejects(osm.search({ center: { lat: 35.7, lng: -78.6 }, radiusMi: 5 }, dead), /all OpenStreetMap servers failed — overpass-api\.de ENOTFOUND/);
+  const pings = await osm.ping(flaky);
+  assert.deepEqual(pings.map((p) => p.ok), [false, false, true, true]);
+});
