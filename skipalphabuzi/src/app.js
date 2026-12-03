@@ -22,6 +22,7 @@ import { startScheduler } from './scheduler.js';
 import { slaQueue, slaStats, markResponded, checkSlas, CHANNELS, BUCKETS } from './sla.js';
 import { handleEmailEvent, verifySvix, sendingHealth, domainHealth, resumeSending, pauseSending, effectiveDailyCap, verifyContact, verifyStaleContacts, checkCircuit } from './deliverability.js';
 import { qualityReport, qualityScore, markClosed, reopenBusiness } from './dataquality.js';
+import { setupStatus } from './golive.js';
 import { LOST_REASONS, DIMENSIONS, calibration, attribution, lostReasons, stageFlow, modelStatus, trainModel } from './revenue.js';
 
 const ROLES = ['viewer', 'rep', 'manager', 'admin'];
@@ -371,6 +372,8 @@ export function createApp() {
     if (g === 'automation') startScheduler();
     res.json(getSettings()[g]);
   }));
+  app.get('/api/setup', mgr, (_q, res) => res.json(setupStatus()));
+
   // ---------- closed-loop revenue ----------
   app.get('/api/revenue', (req, res) => {
     const demo = req.query.demo || '';

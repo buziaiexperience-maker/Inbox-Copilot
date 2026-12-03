@@ -24,7 +24,7 @@ export function buildQuery({ center, radiusMi, industries = [], limit = 200 }) {
   }
   if (!filters.length) filters = BUSINESS_KEYS.map((k) => `["${k}"]`);
   const parts = [...new Set(filters)].map((f) => `nwr${f}["name"](${around});`).join('');
-  return `[out:json][timeout:25];(${parts});out center tags ${limit};`;
+  return `[out:json][timeout:60];(${parts});out center tags ${limit};`;
 }
 
 export function parse(el) {
@@ -48,7 +48,7 @@ export async function search(params, fetchImpl = fetch) {
   const q = buildQuery(params);
   const r = await fetchImpl(config.overpassUrl, {
     method: 'POST', body: new URLSearchParams({ data: q }),
-    headers: { 'User-Agent': 'SkipAlphaBuzi/0.1 (lead discovery; respects Overpass fair use)' }, signal: AbortSignal.timeout(30000)
+    headers: { 'User-Agent': 'SkipAlphaBuzi/0.1 (lead discovery; respects Overpass fair use)' }, signal: AbortSignal.timeout(70000)
   });
   if (!r.ok) throw new Error(`Overpass HTTP ${r.status}`);
   const j = await r.json();

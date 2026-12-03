@@ -15,7 +15,8 @@ import { domainHealth } from './deliverability.js';
 export function ensureAdmin() {
   if (one('SELECT 1 FROM users')) return null;
   const password = config.adminPassword || (config.demo ? 'demo' : null);
-  if (!password) throw new Error('Set ADMIN_PASSWORD in .env to create the first admin account.');
+  if (!password) throw new Error('No users yet: set ADMIN_EMAIL and ADMIN_PASSWORD (environment variables) to create the first admin account, or set DEMO=1 for the demo.');
+  if (!config.demo && password.length < 10) throw new Error('ADMIN_PASSWORD must be at least 10 characters.');
   insert('users', { email: config.adminEmail, name: 'Admin', role: 'admin', pw_hash: hashPassword(password) });
   if (config.demo) {
     insert('users', { email: 'manager@demo.local', name: 'Demo Manager', role: 'manager', pw_hash: hashPassword('demo') });

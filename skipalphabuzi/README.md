@@ -19,7 +19,7 @@ outreach for human approval, and learns from what actually converts.
 cd skipalphabuzi
 npm install
 npm run demo                # http://localhost:4000 — admin@skipalphabuzi.local / demo
-npm test                    # 45 tests: scoring, dedupe, compliance, RBAC, assistant, inbound, speed to lead, deliverability, revenue
+npm test                    # 50 tests: scoring, dedupe, compliance, RBAC, assistant, inbound, speed to lead, deliverability, revenue
 ```
 
 For real use: copy `.env.example` to `.env`, set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SESSION_SECRET`,
@@ -60,6 +60,8 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 - Website checks fetch one page per business, respect `robots.txt`, and never log in or bypass restrictions.
 
 ## Documentation
+
+- **[Go live with real prospects (Render)](docs/GO-LIVE.md)** — step-by-step, plus the in-app *Go live* checklist
 
 - [System architecture, agents, integrations, B12 native vs. backend](docs/ARCHITECTURE.md)
 - [Database schema](docs/DATA-MODEL.md) · [PostgreSQL + PostGIS DDL](db/postgres/001_init.sql)

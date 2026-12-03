@@ -114,6 +114,8 @@ export function ingestRecord(rec, { territory = null, center = null, refLabel = 
     });
   }
   for (const c of rec.contacts || []) addContact(businessId, { ...c, isDemo: rec.isDemo });
+  // A business email published in the listing becomes a (role) contact so it is verified up front.
+  if (isEmail(rec.email)) addContact(businessId, { email: rec.email, source: `${rec.source} public listing`, isDemo: rec.isDemo });
   for (const s of rec.signals || []) recordSignal(businessId, { ...s, source: s.source || (rec.isDemo ? 'Demo data generator' : rec.source), sourceUrl: s.sourceUrl || rec.sourceUrl, isDemo: rec.isDemo });
 
   let lead = one('SELECT * FROM leads WHERE business_id = ?', businessId);
@@ -171,6 +173,16 @@ export async function discover({ territory = null, area = null, industries = [],
   const a = area || (await territoryArea(territory));
   const inds = industries.length ? industries : J(territory?.industries, []) || [];
   const stats = { found: 0, new: 0, duplicates: 0, outside: 0, qualifiedNew: 0, belowThreshold: 0, errors: [], providers: [], newLeadIds: [] };
+  // New leads are verified/enriched/scored in small parallel batches: each real record may need a
+  // website check and an MX lookup, so doing them one at a time makes large runs very slow.
+  const BATCH = 6;
+  let pending = [];
+  const flush = async () => {
+    if (!pending.length) return;
+    const ids = pending; pending = [];
+    const scores = await Promise.all(ids.map((id) => processLead(id, { fetchImpl }).catch((e) => { stats.errors.push(`lead ${id}: ${e.message}`); return null; })));
+    ids.forEach((id, i) => { stats.newLeadIds.push(id); if (scores[i] && scores[i].score >= settings.automation.minQualityScore) stats.qualifiedNew++; else stats.belowThreshold++; });
+  };
   for (const p of activeProviders(providers)) {
     for (const s of a.searches) {
       let recs;
@@ -191,14 +203,15 @@ export async function discover({ territory = null, area = null, industries = [],
         if (!r) continue;
         if (!r.created) { stats.duplicates++; continue; }
         stats.new++;
-        const sc = await processLead(r.leadId, { fetchImpl });
-        stats.newLeadIds.push(r.leadId);
-        if (sc.score >= settings.automation.minQualityScore) stats.qualifiedNew++; else stats.belowThreshold++;
+        pending.push(r.leadId);
+        if (pending.length >= BATCH) await flush();
         if (stats.qualifiedNew >= target) break;
       }
+      await flush();
       if (stats.qualifiedNew >= target) break;
     }
   }
+  await flush();
   if (territory) run('UPDATE territories SET last_run_at = ? WHERE id = ?', now(), territory.id);
   return stats;
 }

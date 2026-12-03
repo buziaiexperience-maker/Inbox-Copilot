@@ -9,9 +9,13 @@ let key;
 function dataKey() {
   if (key) return key;
   if (config.dataKey) {
-    const raw = /^[0-9a-f]{64}$/i.test(config.dataKey) ? Buffer.from(config.dataKey, 'hex') : Buffer.from(config.dataKey, 'base64');
-    if (raw.length !== 32) throw new Error('DATA_ENCRYPTION_KEY must be 32 bytes (64 hex chars or base64)');
-    return (key = raw);
+    const v = config.dataKey.trim();
+    if (/^[0-9a-f]{64}$/i.test(v)) return (key = Buffer.from(v, 'hex'));
+    const b64 = /^[A-Za-z0-9+/_-]+={0,2}$/.test(v) ? Buffer.from(v, 'base64') : null;
+    if (b64?.length === 32) return (key = b64);
+    // Any other value is treated as a passphrase (e.g. Render's "Generate" value): derive a 32-byte key.
+    if (v.length < 24) throw new Error('DATA_ENCRYPTION_KEY is too short — use at least 24 characters (or Render\'s Generate button).');
+    return (key = crypto.createHash('sha256').update(`skipalphabuzi:${v}`).digest());
   }
   // Development fallback: a key file next to the database (never commit it).
   const f = path.join(config.dataDir, '.data-key');

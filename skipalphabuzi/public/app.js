@@ -25,6 +25,7 @@ const ICON = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  rocket: '<path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2M9 13l2 2M14 4c3 0 6 3 6 6 0 3-4 7-8 9l-7-7c2-4 6-8 9-8z"/><circle cx="15" cy="9" r="1.5"/>',
   dollar: '<path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
@@ -111,7 +112,7 @@ function columnChart(points, { h = 150, key = 'discovered' } = {}) {
 // ---------- shell ----------
 const ROUTES = [
   ['dashboard', 'Dashboard', 'dash'], ['speed', 'Speed to lead', 'clock'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['revenue', 'Revenue', 'dollar'], ['map', 'Geo intelligence', 'map'],
-  ['outreach', 'Outreach', 'mail'], ['health', 'Deliverability', 'shield'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['settings', 'Settings', 'gear']
+  ['outreach', 'Outreach', 'mail'], ['health', 'Deliverability', 'shield'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['setup', 'Go live', 'rocket'], ['settings', 'Settings', 'gear']
 ];
 function renderShell() {
   $('#app').innerHTML = `<div class="shell">
@@ -168,12 +169,12 @@ function bindDemoSeg(rerender) { $$('#demoseg button').forEach((b) => (b.onclick
 VIEWS.dashboard = async (page) => {
   const f = state.filters;
   const qs = new URLSearchParams(Object.entries({ demo: f.demo, industry: f.industry || '', zip: f.zip || '', from: f.from || '' }).filter(([, v]) => v)).toString();
-  const [d, feed, ins] = await Promise.all([api(`/api/dashboard?${qs}`), api('/api/activity?limit=25'), api('/api/insights')]);
+  const [d, feed, ins, setup] = await Promise.all([api(`/api/dashboard?${qs}`), api('/api/activity?limit=25'), api('/api/insights'), !state.meta.demo && can('manager') ? api('/api/setup') : null]);
   const k = d.kpis;
   const kpi = (label, value, note = '', cls = '') => `<div class="card kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="note">${note}</div></div>`;
   const classColors = { hot: 'var(--hot)', warm: 'var(--warm)', cold: 'var(--cold)', low: 'var(--low)' };
   const totalCls = d.byClass.reduce((a, c) => a + c.count, 0) || 1;
-  page.innerHTML = `${demoBanner(d.includesDemo)}
+  page.innerHTML = `${demoBanner(d.includesDemo)}${setup && !setup.ready ? `<div class="callout err" style="margin-bottom:14px"><b>Finish setup to work with real prospects:</b> ${setup.blockers.map(esc).join(', ')}. <a href="#/setup">Open the Go live checklist →</a></div>` : ''}
   <div class="page-head"><div><h1>Executive intelligence</h1><p>Discovery, qualification, outreach and revenue — computed live from your records.</p></div>
     <div class="right row">${demoFilter()}
       <select id="f-ind" aria-label="Industry filter">${industryOpts(f.industry)}</select>
@@ -221,6 +222,19 @@ VIEWS.dashboard = async (page) => {
   bindLeadLinks(page);
 };
 function bindLeadLinks(root) { $$('[data-lead]', root).forEach((el) => el.addEventListener('click', (e) => { e.preventDefault(); openLead(el.dataset.lead); })); }
+
+// ---------- go live checklist ----------
+VIEWS.setup = async (page) => {
+  if (!can('manager')) { page.innerHTML = '<div class="empty">Only managers and admins can see the setup checklist.</div>'; return; }
+  const d = await api('/api/setup');
+  const groups = [...new Set(d.items.map((i) => i.group))];
+  const icon = { pass: ['ok', '✓ Done'], warn: ['neutral', '! Recommended'], fail: ['err', '✕ Required'], todo: ['neutral', '○ To do'] };
+  page.innerHTML = `<div class="page-head"><div><h1>Go live with real prospects</h1><p>Everything a real deployment needs, what's already in place, and how to fix the rest. See docs/GO-LIVE.md for the Render steps.</p></div></div>
+  <div class="callout ${d.ready ? '' : 'err'}" style="margin-bottom:14px">${d.ready ? `<b>Ready for real prospects.</b> ${d.done} of ${d.total} items done — the rest are recommended improvements.` : `<b>Not ready yet:</b> ${d.blockers.map(esc).join(', ')}. ${d.done} of ${d.total} items done.`}</div>
+  <div class="row" style="margin-bottom:14px"><div class="track grow" style="height:10px;background:var(--surface-2);border-radius:5px;overflow:hidden"><div style="height:100%;width:${(d.done / d.total) * 100}%;background:var(--good)"></div></div><span class="tiny num">${d.done}/${d.total}</span></div>
+  ${groups.map((g) => `<div class="card" style="margin-bottom:14px"><header><h2>${esc(g)}</h2></header><div class="checks">${d.items.filter((i) => i.group === g).map((i) => `<div class="check"><div class="row"><b>${esc(i.label)}</b><span class="badge ${icon[i.status][0]}">${icon[i.status][1]}</span></div>
+    <div class="tiny" style="overflow-wrap:anywhere">${esc(i.detail || '')}${i.status !== 'pass' && i.fix ? `<div class="muted">How: ${esc(i.fix)}${i.link ? ` <a href="${i.link}">Open →</a>` : ''}</div>` : ''}</div></div>`).join('')}</div></div>`).join('')}`;
+};
 
 // ---------- lost-reason dialog ----------
 /** Resolves to { reasonCode, reason } or null if cancelled. */
