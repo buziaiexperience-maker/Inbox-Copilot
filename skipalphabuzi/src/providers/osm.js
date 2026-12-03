@@ -11,20 +11,28 @@ export const available = () => config.osmEnabled;
 const BUSINESS_KEYS = ['shop', 'office', 'craft', 'healthcare', 'amenity', 'tourism', 'leisure'];
 const SKIP_AMENITY = /^(parking|bench|waste_basket|toilets|fuel|atm|post_box|drinking_water|bicycle_parking|fountain|shelter|place_of_worship|school|university|townhall|police|fire_station|library|charging_station|vending_machine|recycling|telephone|grave_yard|parking_entrance|bus_station)$/;
 
+/**
+ * Lightweight Overpass query: one clause per OSM key (values combined in a single regex) over a
+ * bounding box, which public servers answer far faster than many separate radius searches.
+ * Results are trimmed to the exact circle afterwards by the discovery engine.
+ */
 export function buildQuery({ center, radiusMi, industries = [], limit = 200 }) {
-  const meters = Math.min(80000, Math.round(radiusMi * 1609.34)); // Overpass gets slow beyond ~80 km
-  const around = `around:${meters},${center.lat},${center.lng}`;
-  let filters = [];
+  const r = Math.min(50, radiusMi); // keep public servers happy; larger areas are split by territory
+  const dLat = r / 69, dLng = r / (69 * Math.cos((center.lat * Math.PI) / 180));
+  const bbox = [center.lat - dLat, center.lng - dLng, center.lat + dLat, center.lng + dLng].map((x) => x.toFixed(5)).join(',');
+  const byKey = new Map();
   if (industries.length) {
     for (const ind of INDUSTRIES.filter((i) => industries.includes(i.key)))
       for (const s of Object.values(ind.subs)) for (const t of s.osm) {
         const [k, v] = t.split('=');
-        filters.push(v === '*' ? `["${k}"]` : `["${k}"="${v}"]`);
+        if (!byKey.has(k)) byKey.set(k, new Set());
+        byKey.get(k).add(v);
       }
   }
-  if (!filters.length) filters = BUSINESS_KEYS.map((k) => `["${k}"]`);
-  const parts = [...new Set(filters)].map((f) => `nwr${f}["name"](${around});`).join('');
-  return `[out:json][timeout:60];(${parts});out center tags ${limit};`;
+  if (!byKey.size) for (const k of BUSINESS_KEYS) byKey.set(k, new Set(['*']));
+  const esc = (v) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const clauses = [...byKey].map(([k, vals]) => (vals.has('*') ? `nwr["${k}"]["name"](${bbox});` : `nwr["${k}"~"^(${[...vals].map(esc).join('|')})$"]["name"](${bbox});`));
+  return `[out:json][timeout:180][maxsize:268435456];(${clauses.join('')});out center tags ${Math.max(limit, 400)};`;
 }
 
 export function parse(el) {
@@ -65,7 +73,12 @@ async function post(url, query, fetchImpl, timeoutMs) {
   });
   if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
   const text = await r.text();
-  try { return JSON.parse(text); } catch { throw new Error(`not JSON (${text.slice(0, 60).replace(/\s+/g, ' ')})`); }
+  try { return JSON.parse(text); }
+  catch {
+    // Overpass error pages carry the reason in <p><strong>Error</strong>: … </p>
+    const m = text.match(/Error<\/strong>:\s*([^<]{1,160})/i) || text.match(/<title>([^<]{1,100})<\/title>/i);
+    throw new Error(m ? `server said: ${m[1].trim()}` : `not JSON (${text.slice(0, 60).replace(/\s+/g, ' ')})`);
+  }
 }
 
 export async function search(params, fetchImpl = fetch) {
@@ -73,7 +86,7 @@ export async function search(params, fetchImpl = fetch) {
   const failures = [];
   for (const url of endpoints()) {
     try {
-      const j = await post(url, q, fetchImpl, 70000);
+      const j = await post(url, q, fetchImpl, 190000);
       const out = (j.elements || []).map(parse).filter(Boolean).slice(0, params.limit || 200);
       out.server = new URL(url).host;
       if (failures.length) out.notes = [`OpenStreetMap: used ${out.server} after ${failures.join('; ')}`];

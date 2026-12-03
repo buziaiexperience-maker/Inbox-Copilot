@@ -87,7 +87,9 @@ test('provider parsers: OSM and Google Places', () => {
   const o = osm.parse({ type: 'node', id: 5, lat: 35.7, lon: -78.6, tags: { name: 'Bright Smiles', amenity: 'dentist', 'addr:postcode': '27610', website: 'https://bs.example', start_date: '2019' } });
   assert.equal(o.zip, '27610'); assert.equal(o.foundedYear, 2019); assert.equal(o.sourceUrl, 'https://www.openstreetmap.org/node/5');
   assert.equal(osm.parse({ type: 'node', id: 6, lat: 1, lon: 1, tags: { name: 'Lot', amenity: 'parking' } }), null);
-  assert.match(osm.buildQuery({ center: { lat: 35, lng: -78 }, radiusMi: 10, industries: ['healthcare'] }), /amenity"="dentist/);
+  const q = osm.buildQuery({ center: { lat: 35, lng: -78 }, radiusMi: 10, industries: ['healthcare'] });
+  assert.match(q, /nwr\["amenity"~"\^\(clinic\|doctors\|dentist\)\$"\]\["name"\]\(34\.855\d*,-78\.17\d*,35\.144\d*,-77\.82\d*\);/);
+  assert.equal((q.match(/nwr\[/g) || []).length, 2, 'one clause per OSM key (amenity, healthcare)');
   const g = gp.parse({ id: 'abc', displayName: { text: 'Acme' }, location: { latitude: 1, longitude: 2 }, types: ['plumber'], businessStatus: 'OPERATIONAL', addressComponents: [{ types: ['postal_code'], longText: '27601' }] });
   assert.equal(g.zip, '27601'); assert.equal(g.cacheDays, 30);
   assert.match(gp.parse({ id: 'x', displayName: { text: 'Gone' }, businessStatus: 'CLOSED_PERMANENTLY' }).closed, /Permanently closed/);

@@ -56,7 +56,7 @@ async function fakeFetch(url, opts = {}) {
   calls.push(u);
   const json = (obj) => ({ ok: true, status: 200, url: u, json: async () => obj, text: async () => JSON.stringify(obj) });
   const html = (body, finalUrl = u) => ({ ok: true, status: 200, url: finalUrl, text: async () => body, json: async () => ({}) });
-  if (u.includes('overpass')) { assert.match(decodeURIComponent(String(opts.body)), /around:16093,35\.7448,-78\.5655/); return json(OVERPASS); }
+  if (u.includes('overpass')) { assert.match(new URLSearchParams(String(opts.body)).get('data'), /\(35\.599\d*,-78\.74\d*,35\.889\d*,-78\.38\d*\)/); return json(OVERPASS); }
   if (u.startsWith('https://places.googleapis.com/')) { assert.equal(opts.headers['X-Goog-Api-Key'], 'test-places-key'); return json(PLACES); }
   if (u.endsWith('/robots.txt')) return { ok: false, status: 404, text: async () => '' };
   if (u.startsWith('https://www.brightsmiles.test') || u.startsWith('https://brightsmiles.test')) throw new Error('TLS handshake failed');
