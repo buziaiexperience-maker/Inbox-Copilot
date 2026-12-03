@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config, ROOT } from './config.js';
 import { openDb, one, run } from './db.js';
 import { createApp } from './app.js';
-import { ensureAdmin, ensureDefaults, seedDemo } from './seed.js';
+import { syncAdminFromEnv, ensureDefaults, seedDemo } from './seed.js';
 import { startScheduler } from './scheduler.js';
 import { backfillStageHistory } from './revenue.js';
 
@@ -21,7 +21,9 @@ if (config.demo && !fs.existsSync(DB_FILE) && fs.existsSync(path.join(TEMPLATE, 
 openDb();
 if (fromSnapshot) shiftDemoDates();
 backfillStageHistory();
-const created = ensureAdmin();
+let created;
+try { created = syncAdminFromEnv(); }
+catch (e) { console.error(`\nCannot start: ${e.message}\nFix it in your host's environment settings, then redeploy.\n`); process.exit(1); }
 ensureDefaults();
 const app = createApp();
 
@@ -44,7 +46,7 @@ server.on('error', (err) => {
 await new Promise((resolve) => server.listen(config.port, '0.0.0.0', resolve));
 { // startup log
   console.log(`SkipAlphaBuzi listening on port ${config.port}${config.demo ? ' (DEMO — sign in as admin@skipalphabuzi.local / demo)' : ''}`);
-  if (created) console.log(`Created admin user ${created}`);
+  if (created) console.log(`Admin account: ${created}`);
 }
 
 if (config.demo && !fromSnapshot) {

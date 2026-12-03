@@ -2,7 +2,7 @@
 // synthetic history so every screen has something to show. Demo rows carry is_demo = 1.
 import { all, getSettings, insert, one, run, saveSetting } from './db.js';
 import { config } from './config.js';
-import { hashPassword } from './security.js';
+import { hashPassword, verifyPassword } from './security.js';
 import { discover } from './discovery.js';
 import { draftOutreach, approveOutreach, markSent, recordResponse } from './outreach.js';
 import { bookMeeting, runAgent } from './agents.js';
@@ -11,6 +11,44 @@ import { rescoreAll } from './scoring.js';
 import { submitInbound } from './inbound.js';
 import { invalidateLearning } from './learning.js';
 import { domainHealth } from './deliverability.js';
+
+const looksLikeEmail = (e) => /^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(String(e || '').trim());
+
+/**
+ * Production bootstrap: the account in ADMIN_EMAIL always exists as an admin with ADMIN_PASSWORD
+ * (changing ADMIN_PASSWORD in the host's settings resets it). Admin accounts whose "email" is not an
+ * email address — e.g. a placeholder pasted into ADMIN_EMAIL by mistake — are removed once a real
+ * admin exists. Returns a short description of what changed (never secrets).
+ */
+export function syncAdminFromEnv() {
+  if (config.demo) return ensureAdmin() ? 'created demo admin' : null;
+  const email = String(config.adminEmail || '').trim().toLowerCase();
+  const pw = config.adminPassword;
+  const hasUsers = one('SELECT 1 FROM users');
+  if (!looksLikeEmail(email) || email.endsWith('@skipalphabuzi.local')) {
+    if (!hasUsers) throw new Error('ADMIN_EMAIL must be your real email address (e.g. you@yourcompany.com).');
+    return null;
+  }
+  if (!pw) { if (!hasUsers) throw new Error('No users yet: set ADMIN_PASSWORD (10+ characters) to create your admin account.'); return null; }
+  if (pw.length < 10) throw new Error('ADMIN_PASSWORD must be at least 10 characters.');
+  const changes = [];
+  const u = one('SELECT * FROM users WHERE email = ?', email);
+  if (!u) { insert('users', { email, name: 'Admin', role: 'admin', pw_hash: hashPassword(pw) }); changes.push(`created admin ${email}`); }
+  else {
+    if (u.role !== 'admin') { run(`UPDATE users SET role = 'admin' WHERE id = ?`, u.id); changes.push(`made ${email} an admin`); }
+    if (!verifyPassword(pw, u.pw_hash)) { run('UPDATE users SET pw_hash = ? WHERE id = ?', hashPassword(pw), u.id); changes.push(`updated the password for ${email} from ADMIN_PASSWORD`); }
+  }
+  const bogus = all('SELECT id, email FROM users').filter((x) => !looksLikeEmail(x.email));
+  for (const b of bogus) {
+    run('UPDATE leads SET owner_id = NULL WHERE owner_id = ?', b.id);
+    run('UPDATE response_slas SET owner_id = NULL WHERE owner_id = ?', b.id);
+    run('DELETE FROM notifications WHERE user_id = ?', b.id);
+    run('UPDATE audit_log SET user_id = NULL WHERE user_id = ?', b.id);
+    run('DELETE FROM users WHERE id = ?', b.id);
+    changes.push('removed an account whose sign-in name was not an email address');
+  }
+  return changes.length ? changes.join('; ') : null;
+}
 
 export function ensureAdmin() {
   if (one('SELECT 1 FROM users')) return null;

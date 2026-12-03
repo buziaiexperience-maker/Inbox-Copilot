@@ -20,7 +20,7 @@ export const config = {
   dataKey: env.DATA_ENCRYPTION_KEY || '',
   adminEmail: env.ADMIN_EMAIL || 'admin@skipalphabuzi.local',
   adminPassword: env.ADMIN_PASSWORD || '',
-  publicBaseUrl: (env.PUBLIC_BASE_URL || `http://localhost:${env.PORT || 4000}`).replace(/\/$/, ''),
+  publicBaseUrl: (/^https?:\/\/[^\s]+$/i.test(String(env.PUBLIC_BASE_URL || '').trim()) ? env.PUBLIC_BASE_URL.trim() : `http://localhost:${env.PORT || 4000}`).replace(/\/$/, ''),
   anthropicKey: env.ANTHROPIC_API_KEY || '',
   anthropicModel: env.ANTHROPIC_MODEL || 'claude-sonnet-5-5',
   googlePlacesKey: env.GOOGLE_PLACES_API_KEY || '',
@@ -31,10 +31,19 @@ export const config = {
   // MX lookups for email verification (set 0 where DNS is unavailable)
   emailVerify: bool(env.EMAIL_VERIFY, true),
   ingestApiKey: env.INGEST_API_KEY || '',
-  tz: env.TZ || 'America/New_York',
+  tz: validTz(env.TZ),
   schedulerEnabled: bool(env.SCHEDULER, true),
   // Off by default in demo mode: a public demo should not fetch arbitrary websites.
   websiteAudit: bool(env.WEBSITE_AUDIT, !(bool(env.DEMO, false) || process.argv.includes('--demo')))
 };
 
 export const aiAvailable = () => Boolean(config.anthropicKey);
+
+/** An invalid TZ must never crash startup (schedulers need a real IANA zone). */
+function validTz(tz) {
+  if (!tz) return 'America/New_York';
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return tz; }
+  catch { console.warn(`TZ "${String(tz).slice(0, 60)}" is not a valid time zone (expected e.g. America/New_York) — using America/New_York.`); return 'America/New_York'; }
+}
+if (process.env.PUBLIC_BASE_URL && !/^https?:\/\//i.test(process.env.PUBLIC_BASE_URL.trim()))
+  console.warn('PUBLIC_BASE_URL must start with https:// (e.g. https://your-service.onrender.com) — ignoring it.');
