@@ -164,3 +164,29 @@ test('OpenStreetMap: falls back to a mirror when the main server is unreachable,
   const pings = await osm.ping(flaky);
   assert.deepEqual(pings.map((p) => p.ok), [false, false, true, true]);
 });
+
+test('Google Places: drops place types the new API rejects and retries', async () => {
+  const gp = await import('../src/providers/googlePlaces.js');
+  gp.unsupportedTypes.clear();
+  const bodies = [];
+  const fake = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    bodies.push(body);
+    if (url.endsWith(':searchNearby') && body.includedTypes.includes('general_contractor'))
+      return { ok: false, status: 400, text: async () => JSON.stringify({ error: { code: 400, message: 'Unsupported types: general_contractor.', status: 'INVALID_ARGUMENT' } }) };
+    return { ok: true, status: 200, json: async () => PLACES, text: async () => JSON.stringify(PLACES) };
+  };
+  const recs = await gp.search({ center: { lat: 35.7448, lng: -78.5655 }, radiusMi: 15, industries: ['construction', 'automotive'] }, fake);
+  assert.equal(bodies.length, 2, 'one rejected call, one retry');
+  assert.ok(!bodies[1].includedTypes.includes('general_contractor'));
+  assert.ok(bodies[1].includedTypes.includes('plumber'));
+  assert.equal(recs.requests, 1, 'only the successful call is billed');
+  assert.match(recs.notes[0], /skipped unsupported place types general_contractor/);
+  // Learned: the next search doesn't send it at all.
+  bodies.length = 0;
+  await gp.search({ center: { lat: 35.7448, lng: -78.5655 }, radiusMi: 15, industries: ['construction'] }, fake);
+  assert.equal(bodies.length, 1);
+  // A different 400 is still reported, not swallowed.
+  const broken = async () => ({ ok: false, status: 400, text: async () => '{"error":{"message":"API key not valid"}}' });
+  await assert.rejects(gp.search({ center: { lat: 35.7, lng: -78.6 }, radiusMi: 5, industries: ['legal'] }, broken), /API key not valid/);
+});

@@ -25,21 +25,42 @@ export function parse(p) {
   };
 }
 
+// Place types the Places API (New) rejected ("Unsupported types: …"). Learned at runtime and
+// skipped from then on, so one outdated type never blocks a whole search.
+export const unsupportedTypes = new Set();
+
 export async function search({ center, radiusMi, industries = [], limit = 20 }, fetchImpl = fetch) {
   const headers = { 'Content-Type': 'application/json', 'X-Goog-Api-Key': config.googlePlacesKey, 'X-Goog-FieldMask': FIELDS };
   const circle = { circle: { center: { latitude: center.lat, longitude: center.lng }, radius: Math.min(50000, radiusMi * 1609.34) } };
-  const types = [...new Set(INDUSTRIES.filter((i) => !industries.length || industries.includes(i.key)).flatMap((i) => Object.values(i.subs).flatMap((s) => s.google)))];
-  const calls = [];
-  if (types.length) calls.push(['searchNearby', { includedTypes: types.slice(0, 50), maxResultCount: Math.min(20, limit), locationRestriction: circle }]);
-  // Industries without Places types (e.g. home care, property management) go through text search.
-  for (const k of industries.filter((k) => !INDUSTRIES.find((i) => i.key === k)?.subs || Object.values(INDUSTRIES.find((i) => i.key === k).subs).every((s) => !s.google.length)))
-    calls.push(['searchText', { textQuery: industryLabel(k), pageSize: Math.min(20, limit), locationBias: circle }]);
-  const out = [];
-  for (const [method, body] of calls) {
+  const inds = INDUSTRIES.filter((i) => !industries.length || industries.includes(i.key));
+  const out = [], notes = [];
+  let requests = 0; // successful (billable) calls only
+  const call = async (method, body) => {
     const r = await fetchImpl(`https://places.googleapis.com/v1/places:${method}`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error(`Google Places HTTP ${r.status}: ${(await r.text()).slice(0, 200)}`);
-    out.push(...((await r.json()).places || []).map(parse).filter(Boolean));
+    if (!r.ok) { const text = await r.text(); throw Object.assign(new Error(`Google Places HTTP ${r.status}: ${text.slice(0, 200)}`), { status: r.status, body: text }); }
+    requests++;
+    return ((await r.json()).places || []).map(parse).filter(Boolean);
+  };
+  const usable = (i) => Object.values(i.subs).flatMap((s) => s.google).filter((t) => !unsupportedTypes.has(t));
+
+  // One Nearby Search for all chosen industries; drop any type Google rejects and retry.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const types = [...new Set(inds.flatMap(usable))].slice(0, 50);
+    if (!types.length) break;
+    try { out.push(...(await call('searchNearby', { includedTypes: types, maxResultCount: Math.min(20, limit), locationRestriction: circle }))); break; }
+    catch (e) {
+      const m = e.status === 400 && /Unsupported types?:\s*([^."]+)/i.exec(e.body || '');
+      if (!m) throw e;
+      const bad = m[1].split(/[,\s]+/).map((t) => t.trim()).filter(Boolean);
+      if (!bad.length || bad.every((t) => unsupportedTypes.has(t))) throw e;
+      bad.forEach((t) => unsupportedTypes.add(t));
+      notes.push(`Google Places: skipped unsupported place types ${bad.join(', ')}`);
+    }
   }
-  out.requests = calls.length;
+  // Chosen industries with no usable type (e.g. home care, property management) use Text Search.
+  for (const i of industries.length ? inds.filter((x) => !usable(x).length) : [])
+    out.push(...(await call('searchText', { textQuery: industryLabel(i.key), pageSize: Math.min(20, limit), locationBias: circle })));
+  out.requests = requests;
+  if (notes.length) out.notes = notes;
   return out;
 }
