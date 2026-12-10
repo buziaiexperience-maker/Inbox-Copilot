@@ -884,15 +884,15 @@ VIEWS.targeting = async (page) => {
       ${can('manager') ? '<button class="btn sm" id="ptest" style="margin-top:8px">Test connections</button><div id="ptestres" class="tiny" style="margin-top:6px"></div>' : ''}</div>
     <div class="card span-12"><header><h2>Ideal Customer Profiles</h2><span class="sub">Industry is required; size, age, distance and needs add fit</span></header>
       <div class="tbl-wrap"><table><tr><th>ICP</th><th>Industries</th><th>Size</th><th>Years</th><th>Max distance</th><th>Needs it solves</th><th class="n">Deal value</th><th></th></tr>
-      ${icps.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.product || '')}</div></td><td class="tiny">${i.industries.map((k) => esc(state.meta.industries.find((x) => x.key === k)?.label || k)).join(', ')}</td><td>${i.min_employees ?? 0}–${i.max_employees ?? '∞'}</td><td>${i.min_years ?? 0}–${i.max_years ?? '∞'}</td><td>${i.max_distance_mi ? `${i.max_distance_mi} mi` : '—'}</td><td class="tiny">${i.needs.map((n) => esc(state.meta.signalTypes[n]?.label || n)).join(', ')}</td><td class="n">${money(i.deal_value)}</td><td>${can('manager') ? `<button class="btn sm ghost danger" data-delicp="${i.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div>
-      ${can('manager') ? `<details style="margin-top:12px"><summary><b>New ICP</b></summary><form id="icpf" class="form-grid" style="margin-top:10px">
+      ${icps.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.product || '')}</div></td><td class="tiny">${i.industries.map((k) => esc(state.meta.industries.find((x) => x.key === k)?.label || k)).join(', ')}</td><td>${i.min_employees ?? 0}–${i.max_employees ?? '∞'}</td><td>${i.min_years ?? 0}–${i.max_years ?? '∞'}</td><td>${i.max_distance_mi ? `${i.max_distance_mi} mi` : '—'}</td><td class="tiny">${i.needs.map((n) => esc(state.meta.signalTypes[n]?.label || n)).join(', ')}</td><td class="n">${money(i.deal_value)}</td><td>${can('manager') ? `<button class="btn sm" data-editicp="${i.id}">Edit</button><button class="btn sm ghost danger" data-delicp="${i.id}">Delete</button>` : ''}</td></tr>`).join('')}</table></div>
+      ${can('manager') ? `<details id="icpdetails" style="margin-top:12px"><summary><b id="icptitle">New ICP</b></summary><p class="tiny muted">Tip: hold Ctrl (Cmd on a Mac) to pick several industries or needs.</p><form id="icpf" class="form-grid" style="margin-top:10px"><input type="hidden" name="id">
         <label class="f">Name<input type="text" name="name" required></label><label class="f">Product / service<input type="text" name="product"></label>
         <label class="f">Industries<select name="industries" multiple size="5" required>${state.meta.industries.map((i) => `<option value="${i.key}">${esc(i.label)}</option>`).join('')}</select></label>
         <label class="f">Needs it solves<select name="needs" multiple size="5">${needTypes.map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('')}</select></label>
         <label class="f">Min employees<input type="number" name="min_employees"></label><label class="f">Max employees<input type="number" name="max_employees"></label>
         <label class="f">Min years in business<input type="number" name="min_years"></label><label class="f">Max years in business<input type="number" name="max_years"></label>
         <label class="f">Max distance (mi)<select name="max_distance_mi"><option value="">Any</option>${radiusOpts(25)}</select></label><label class="f">Typical deal value ($)<input type="number" name="deal_value"></label>
-        <div class="row" style="align-self:end"><button class="btn primary">Save ICP</button></div></form></details>` : ''}</div>
+        <div class="row" style="align-self:end"><button class="btn primary" id="icpsave">Save ICP</button><button type="button" class="btn ghost" id="icpnew" hidden>Cancel edit</button></div></form></details>` : ''}</div>
   </div>`;
   $$('[data-run]', page).forEach((b) => (b.onclick = guard(async () => { b.disabled = true; b.textContent = 'Running…'; const r = await post(`/api/territories/${b.dataset.run}/discover`); const x = r.results?.[0] || {}; toast(x.error ? x.error : `Found ${x.found}, ${x.new} new (${x.qualifiedNew} above quality threshold), ${x.duplicates} duplicates merged${x.errors?.length ? ` · ${x.errors.join('; ')}` : ''}`, 7000); VIEWS.targeting(page); })));
   $$('[data-del]', page).forEach((b) => (b.onclick = guard(async () => { if (!(await confirmDialog('Delete this territory?', 'The leads it found are kept.', 'Delete', true))) return; await api(`/api/territories/${b.dataset.del}`, { method: 'DELETE' }); VIEWS.targeting(page); })));
@@ -905,10 +905,21 @@ VIEWS.targeting = async (page) => {
     if (['city', 'county', 'state'].includes(f.type)) body[f.type] = f.place;
     await post('/api/territories', body); toast('Territory saved'); VIEWS.targeting(page);
   });
+  $$('[data-editicp]', page).forEach((b) => (b.onclick = () => {
+    const i = icps.find((x) => String(x.id) === b.dataset.editicp); const f = $('#icpf');
+    if (!i || !f) return;
+    f.id.value = i.id; f.name.value = i.name || ''; f.product.value = i.product || '';
+    for (const [field, vals] of [['industries', i.industries], ['needs', i.needs]]) [...f[field].options].forEach((o) => { o.selected = vals.includes(o.value); });
+    for (const k of ['min_employees', 'max_employees', 'min_years', 'max_years', 'deal_value']) f[k].value = i[k] ?? '';
+    f.max_distance_mi.value = i.max_distance_mi != null ? String(i.max_distance_mi) : '';
+    $('#icptitle').textContent = `Edit: ${i.name}`; $('#icpsave').textContent = 'Save changes'; $('#icpnew').hidden = false;
+    $('#icpdetails').open = true; $('#icpdetails').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
+  const icpNew = $('#icpnew'); if (icpNew) icpNew.onclick = () => VIEWS.targeting(page);
   const icpf = $('#icpf'); if (icpf) icpf.onsubmit = guard(async (e) => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(icpf)); const n = (v) => (v === '' || v == null ? null : Number(v));
-    await post('/api/icps', { name: f.name, product: f.product, industries: multi(icpf, 'industries'), needs: multi(icpf, 'needs'), min_employees: n(f.min_employees), max_employees: n(f.max_employees), min_years: n(f.min_years), max_years: n(f.max_years), max_distance_mi: n(f.max_distance_mi), deal_value: n(f.deal_value) });
-    toast('ICP saved; all leads re-scored'); VIEWS.targeting(page);
+    await post('/api/icps', { id: f.id ? Number(f.id) : undefined, name: f.name, product: f.product, industries: multi(icpf, 'industries'), needs: multi(icpf, 'needs'), min_employees: n(f.min_employees), max_employees: n(f.max_employees), min_years: n(f.min_years), max_years: n(f.max_years), max_distance_mi: n(f.max_distance_mi), deal_value: n(f.deal_value) });
+    toast(f.id ? 'Profile updated; all leads re-scored' : 'Profile saved; all leads re-scored'); VIEWS.targeting(page);
   });
   const pt = $('#ptest'); if (pt) pt.onclick = guard(async () => {
     pt.disabled = true; pt.textContent = 'Testing…'; $('#ptestres').textContent = 'Contacting each data server from your server (up to 20 seconds)…';
