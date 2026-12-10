@@ -1013,7 +1013,10 @@ VIEWS.settings = async (page) => {
     <div class="card span-6"><header><h2>Integrations</h2></header><table>${state.meta.integrations.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.use)}</div></td><td><span class="badge ${/connected|enabled|available/.test(i.status) ? 'ok' : 'neutral'}">${esc(i.status)}</span></td><td class="tiny muted">${esc(i.env)}</td></tr>`).join('')}</table></div>
     <div class="card span-6"><header><h2>Website embed (B12 or any site)</h2></header><p class="tiny muted">Paste into a B12 "Custom code / HTML" block. Forms post to this server; leads are enriched and routed automatically. Landing pages: <a href="/l/healthcare/27610" target="_blank">/l/healthcare/27610</a></p><textarea rows="4" readonly>${esc(embed)}</textarea>
       <h3 style="margin-top:12px">Import / export</h3><div class="row"><a class="btn sm" href="/api/export/leads.csv">Export leads CSV</a>${can('manager') ? '<label class="btn sm">Import CSV<input type="file" id="csvf" accept=".csv" hidden></label>' : ''}</div><p class="tiny muted">CSV columns: name, address, city, state, zip, phone, website, email, industry, naics, lat, lng. Only import data you're licensed to use.</p></div>
-    ${can('admin') ? `<div class="card span-6"><header><h2>Users & roles</h2></header><table>${users.map((u) => `<tr><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td class="tiny muted">${day(u.created_at)}</td></tr>`).join('')}</table>
+    <div class="card span-6"><header><h2>Your account</h2></header><p class="tiny muted">Signed in as ${esc(state.me.email)} (${esc(state.me.role)}). Changing your password signs you out on every other device.</p>
+      <button class="btn sm" id="mypw">Change my password</button></div>
+    ${can('admin') ? `<div class="card span-6"><header><h2>Users & roles</h2></header><div class="tbl-wrap"><table>${users.map((u) => `<tr class="${u.disabled_at ? 'muted' : ''}"><td>${esc(u.email)}${u.disabled_at ? ' <span class="badge">disabled</span>' : ''}</td><td>${esc(u.role)}</td><td class="tiny muted">${day(u.created_at)}</td>
+        <td class="tiny">${u.id === state.me.id ? '<span class="muted">you</span>' : `${u.disabled_at ? `<button class="btn sm" data-uenable="${u.id}">Enable</button>` : `<button class="btn sm danger" data-udisable="${u.id}" data-email="${esc(u.email)}">Disable</button>`} <button class="btn sm" data-upw="${u.id}" data-email="${esc(u.email)}">Reset password</button>`}</td></tr>`).join('')}</table></div>
       <form id="uf" class="form-grid" style="margin-top:10px"><input type="email" name="email" placeholder="email" required><input type="text" name="name" placeholder="name"><select name="role"><option>rep</option><option>manager</option><option>viewer</option><option>admin</option></select><input type="password" name="password" placeholder="password (10+ chars)" required minlength="10"><button class="btn sm primary">Add user</button></form></div>
     <div class="card span-6"><header><h2>Audit log</h2></header><div class="tbl-wrap" style="max-height:300px"><table>${audit.map((a) => `<tr><td class="tiny">${ago(a.at)}</td><td class="tiny">${esc(a.email || 'system')}</td><td class="tiny">${esc(a.action)}</td><td class="tiny muted">${esc(a.entity_id || '')}</td></tr>`).join('')}</table></div></div>` : ''}
   </div>`;
@@ -1052,6 +1055,22 @@ VIEWS.settings = async (page) => {
     toast('Speed-to-lead settings saved'); VIEWS.settings(page);
   });
   const sw = $('#savew'); if (sw) sw.onclick = guard(async () => { const weights = Object.fromEntries($$('[data-w]', page).map((r) => [r.dataset.w, Number(r.value)])); await api('/api/settings/scoring', { method: 'PUT', body: { weights } }); toast('Weights saved; all leads re-scored'); });
+  $('#mypw').onclick = guard(async () => {
+    const v = await formDialog({ title: 'Change my password', fields: [{ name: 'current', label: 'Current password', type: 'password', required: true }, { name: 'password', label: 'New password (10+ characters)', type: 'password', required: true }], ok: 'Change password' });
+    if (!v) return;
+    await post('/api/me/password', v); toast('Password changed. Other devices are signed out.');
+  });
+  $$('[data-udisable]', page).forEach((b) => (b.onclick = guard(async () => {
+    if (!(await confirmDialog(`Disable ${b.dataset.email}?`, 'They are signed out immediately and can no longer sign in. Their open leads, tasks and response deadlines are reassigned to you. History is kept.', 'Disable user', true))) return;
+    const r = await api(`/api/users/${b.dataset.udisable}`, { method: 'DELETE' });
+    toast(`Disabled. Reassigned ${r.reassignedLeads} lead(s) and ${r.reassignedDeadlines} deadline(s) to you.`); VIEWS.settings(page);
+  })));
+  $$('[data-uenable]', page).forEach((b) => (b.onclick = guard(async () => { await post(`/api/users/${b.dataset.uenable}/enable`); toast('User enabled'); VIEWS.settings(page); })));
+  $$('[data-upw]', page).forEach((b) => (b.onclick = guard(async () => {
+    const v = await formDialog({ title: `Reset password for ${b.dataset.email}`, intro: 'They are signed out everywhere and must use the new password. Share it with them privately.', fields: [{ name: 'password', label: 'New password (10+ characters)', type: 'password', required: true }], ok: 'Reset password' });
+    if (!v) return;
+    await post(`/api/users/${b.dataset.upw}/password`, v); toast('Password reset');
+  })));
   const uf = $('#uf'); if (uf) uf.onsubmit = guard(async (e) => { e.preventDefault(); await post('/api/users', Object.fromEntries(new FormData(uf))); toast('User added'); VIEWS.settings(page); });
   const cf = $('#csvf'); if (cf) cf.onchange = guard(async () => { const text = await cf.files[0].text(); const r = await post('/api/import/leads', { csv: text, source: 'import' }); toast(`Imported: ${r.created} new, ${r.merged} merged, ${r.skipped} skipped`, 6000); });
 };

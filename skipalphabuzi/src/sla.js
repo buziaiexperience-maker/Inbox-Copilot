@@ -34,8 +34,8 @@ export function addBusinessMinutes(start, mins, bh, tz = config.tz) {
 
 // ---------- assignment ----------
 export function assignOwner(leadId, s = getSettings().sla, actor = 'system') {
-  let users = all(`SELECT id, email, name FROM users WHERE role IN (${s.assignRoles.map(() => '?').join(',') || "''"})`, ...s.assignRoles);
-  if (!users.length) users = all(`SELECT id, email, name FROM users WHERE role IN ('manager','admin')`);
+  let users = all(`SELECT id, email, name FROM users WHERE disabled_at IS NULL AND role IN (${s.assignRoles.map(() => '?').join(',') || "''"})`, ...s.assignRoles);
+  if (!users.length) users = all(`SELECT id, email, name FROM users WHERE disabled_at IS NULL AND role IN ('manager','admin')`);
   if (!users.length) return null;
   const load = (uid) => one(`SELECT COUNT(*) n FROM response_slas WHERE owner_id = ? AND status IN ('open','breached')`, uid).n;
   const pick = users.map((u) => ({ ...u, n: load(u.id) })).sort((a, b) => a.n - b.n || a.id - b.id)[0];

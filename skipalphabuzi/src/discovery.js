@@ -31,14 +31,35 @@ export const domainOf = (url) => { try { return url ? new URL(/^https?:/i.test(u
 const digits = (p) => String(p || '').replace(/\D/g, '').slice(-10) || null;
 
 /** Find an existing business that is the same entity as this raw record. */
+// Hosts where many unrelated businesses share one domain (a profile path, not a site of their
+// own), plus free/ISP mailbox domains. Their domain says nothing about which business it is.
+const SHARED_HOSTS = ['facebook.com', 'fb.com', 'fb.me', 'instagram.com', 'linktr.ee', 'linkedin.com', 'twitter.com', 'x.com', 'tiktok.com',
+  'youtube.com', 'youtu.be', 'yelp.com', 'nextdoor.com', 'google.com', 'goo.gl', 'g.page', 'sites.google.com', 'business.site', 'mapquest.com',
+  'angi.com', 'homeadvisor.com', 'thumbtack.com', 'houzz.com', 'bbb.org', 'yellowpages.com', 'booksy.com', 'vagaro.com', 'styleseat.com',
+  'squareup.com', 'square.site', 'calendly.com', 'etsy.com', 'amazon.com',
+  'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'icloud.com', 'me.com', 'mac.com',
+  'aol.com', 'protonmail.com', 'proton.me', 'gmx.com', 'mail.com', 'zoho.com', 'comcast.net', 'att.net', 'sbcglobal.net', 'bellsouth.net',
+  'verizon.net', 'charter.net', 'cox.net', 'earthlink.net', 'spectrum.net', 'frontier.com', 'windstream.net'];
+/** True when a domain is shared by unrelated businesses (social profiles, directories, mailbox providers). */
+export const isSharedDomain = (d) => Boolean(d) && SHARED_HOSTS.some((h) => d === h || d.endsWith(`.${h}`));
+/** The domain to use as an identity key, or null when it can't identify a single business. */
+export const identityDomain = (url) => { const d = domainOf(url); return d && !isSharedDomain(d) ? d : null; };
+
 export function findDuplicate(rec) {
   if (rec.externalId) {
     const r = one(`SELECT b.id FROM businesses b, json_each(b.external_ids) j WHERE j.value = ?`, rec.externalId);
     if (r) return { id: r.id, by: 'external id' };
   }
-  const dom = domainOf(rec.website);
-  if (dom) { const r = one('SELECT id FROM businesses WHERE domain = ?', dom); if (r) return { id: r.id, by: 'website domain' }; }
+  // A shared website domain alone is not proof: franchise branches share one. Merge on the domain only
+  // when the records are at the same place (within 0.25 mi) or, without coordinates, have the same name.
   const nn = normName(rec.name);
+  const dom = identityDomain(rec.website);
+  if (dom) {
+    for (const c of all('SELECT id, norm_name, lat, lng FROM businesses WHERE domain = ?', dom)) {
+      const near = rec.lat != null && c.lat != null ? haversineMi(rec, c) <= 0.25 : c.norm_name === nn;
+      if (near) return { id: c.id, by: 'website domain' };
+    }
+  }
   if (rec.zip) { const r = one('SELECT id FROM businesses WHERE norm_name = ? AND zip = ?', nn, rec.zip); if (r) return { id: r.id, by: 'name + ZIP' }; }
   const ph = digits(rec.phone);
   if (ph && !/55501\d\d$/.test(ph)) { // 555-01xx is the reserved fictional range (demo data)

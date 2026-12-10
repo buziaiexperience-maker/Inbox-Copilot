@@ -2,13 +2,14 @@
 // calculator, resource downloads, newsletter, chatbot. Each submission is stored with its
 // consent flag, then matched to an existing business (dedupe) or created, enriched and routed.
 import { getSettings, insert, now, update } from './db.js';
-import { addContact, domainOf, ingestRecord, processLead } from './discovery.js';
+import { sealPayload } from './privacy.js';
+import { addContact, domainOf, isSharedDomain, ingestRecord, processLead } from './discovery.js';
 import { recordSignal } from './signals.js';
 import { applyEvent, logActivity } from './pipeline.js';
 import { rescoreLead } from './scoring.js';
 import { resolveZip } from './geo.js';
 import { matchIndustry, INDUSTRIES, industryLabel } from './industries.js';
-import { isEmail } from './security.js';
+import { isEmail, emailHash } from './security.js';
 import { bookMeeting } from './agents.js';
 import { maybeAutoAck } from './outreach.js';
 import { structured, withFallback } from './ai.js';
@@ -62,7 +63,7 @@ export async function submitInbound(form, body, { referrer, ip, isDemo = false }
     pricing: form === 'pricing' ? body.options || {} : undefined, resource: clean(body.resource, 120), meetingAt: clean(body.meetingAt, 40)
   };
   const utm = Object.fromEntries(['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'].map((k) => [k, clean(body[k], 100)]).filter(([, v]) => v));
-  const subId = insert('inbound_submissions', { form, payload, consent: consent ? 1 : 0, referrer: clean(referrer, 300), utm });
+  const subId = insert('inbound_submissions', { form, payload: sealPayload(payload), email_hash: emailHash(email), consent: consent ? 1 : 0, referrer: clean(referrer, 300), utm });
 
   // Newsletter-only signups without a business stay out of the sales pipeline.
   if (form === 'newsletter' && !payload.business) return { ok: true, submissionId: subId, routed: false };
@@ -71,7 +72,8 @@ export async function submitInbound(form, body, { referrer, ip, isDemo = false }
   const s = getSettings();
   const industry = INDUSTRIES.find((i) => i.key === payload.industry)?.key || matchIndustry(`${payload.industry} ${payload.business} ${payload.message}`) || 'smb_other';
   const bizName = payload.business || `${payload.name || email.split('@')[0]} (individual inquiry)`;
-  const domain = domainOf(payload.website) || (/(gmail|yahoo|outlook|hotmail|icloud|aol)\./.test(email) ? null : email.split('@')[1]);
+  const mailDomain = String(email.split('@')[1] || '').toLowerCase();
+  const domain = domainOf(payload.website) || (!mailDomain || isSharedDomain(mailDomain) ? null : mailDomain);
   const rec = {
     externalId: null, name: bizName, description: payload.interest || '', website: payload.website || (domain ? `https://${domain}` : null),
     zip: loc?.zip || payload.zip || null, city: loc?.city || null, state: loc?.state || null, lat: loc?.lat ?? null, lng: loc?.lng ?? null,

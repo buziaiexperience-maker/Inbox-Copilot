@@ -1,0 +1,9 @@
+  "Kindly delete my contact info from your system." -> neutral, expected unsubscribe
+  "opt me out" -> neutral, expected unsubscribe
+  "We're good, thanks." -> neutral, expected negative
+  "We handle all of that in-house." -> neutral, expected negative
+  "Sorry, not something we need." -> neutral, expected negative
+  "What do you charge per month?" -> neutral, expected positive
+  "Let's revisit after tax season." -> positive, expected neutral
+  "Thank you for your email. I'm on maternity leave until March." -> neutral, expected out_of_office
+HOLDOUT: 17/25 (68%); opt-out/decline read as positive: 0; unsubscribe recall: 4/6

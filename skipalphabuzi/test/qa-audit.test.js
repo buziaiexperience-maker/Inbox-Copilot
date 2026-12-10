@@ -35,13 +35,16 @@ syncAdminFromEnv(); ensureDefaults();
 saveSetting('company', { ...getSettings().company, name: 'Acme', senderName: 'Ann', senderEmail: 'ann@acme.test', physicalAddress: '1 Main St, Raleigh NC 27601' });
 saveSetting('outreach', { ...getSettings().outreach, provider: 'resend' });
 const admin = one(`SELECT * FROM users WHERE role = 'admin'`);
-for (const r of ['viewer', 'rep']) insert('users', { email: `${r}@qa.test`, name: r, role: r, pw_hash: hashPassword(`${r}-pass-123456`) });
+for (const r of ['viewer', 'rep', 'manager']) insert('users', { email: `${r}@qa.test`, name: r, role: r, pw_hash: hashPassword(`${r}-pass-123456`) });
 
 const server = createApp().listen(0);
 const base = `http://127.0.0.1:${server.address().port}`;
 after(() => server.close());
+// Each helper login comes from its own documentation-range address so the per-IP login limiter
+// (tested on its own in S8) doesn't trip on the suite's many sign-ins.
+let loginN = 0;
 async function login(email, password) {
-  const r = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) });
+  const r = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `198.18.${Math.floor(++loginN / 250)}.${loginN % 250}` }, body: JSON.stringify({ email, password }) });
   return r.headers.get('set-cookie').split(';')[0];
 }
 const api = (cookie, p, method = 'GET', body) => fetch(base + p, { method, headers: { cookie, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -102,7 +105,7 @@ test('B1: approved email is sent exactly once through the provider, with unsubsc
   assert.equal(f.calls.length, 1, 'a second approval must not resend');
 });
 
-test('B2: two simultaneous approvals of the same draft send only one email', { todo: 'QA-007' }, async () => {
+test('B2: two simultaneous approvals of the same draft send only one email', async () => {
   const r = await lead();
   const o = await draftOutreach(r.leadId);
   const f = resendStub({ delayMs: 50 });
@@ -110,7 +113,7 @@ test('B2: two simultaneous approvals of the same draft send only one email', { t
   assert.equal(f.calls.length, 1);
 });
 
-test('B3: a provider failure leaves the message retryable (not stuck as "approved" with nothing sent)', { todo: 'QA-008' }, async () => {
+test('B3: a provider failure leaves the message retryable (not stuck as "approved" with nothing sent)', async () => {
   const r = await lead();
   const o = await draftOutreach(r.leadId);
   await assert.rejects(approveOutreach(o.id, admin, resendStub({ status: 503 })), /provider error 503/);
@@ -139,16 +142,16 @@ test('C2: an injected instruction in a reply does not move the deal to won', asy
   assert.notEqual(one('SELECT stage FROM leads WHERE id = ?', r.leadId).stage, 'won');
 });
 
-test('C3: reply classifier — clear opt-outs are never treated as interest', { todo: 'QA-004' }, () => {
+test('C3: reply classifier — clear opt-outs are never treated as interest', () => {
   assert.notEqual(rulesClassify('Please don\'t call me again.').classification, 'positive');
   assert.notEqual(rulesClassify('I don\'t have time to talk.').classification, 'positive');
 });
 
-test('C4: reply classifier — "STOP", "Lose my number" and "Don\'t email me" are unsubscribe requests', { todo: 'QA-003' }, () => {
+test('C4: reply classifier — "STOP", "Lose my number" and "Don\'t email me" are unsubscribe requests', () => {
   for (const t of ['STOP', 'Lose my number.', 'Don\'t email me, I\'m not interested.']) assert.equal(rulesClassify(t).classification, 'unsubscribe', t);
 });
 
-test('C5: reply classifier — a referral ("I\'ll pass this along to…") does not end the sequence as a decline', { todo: 'QA-005' }, () => {
+test('C5: reply classifier — a referral ("I\'ll pass this along to…") does not end the sequence as a decline', () => {
   assert.notEqual(rulesClassify('I\'ll pass this along to our office manager, Dana, who handles vendors.').classification, 'negative');
 });
 
@@ -185,13 +188,13 @@ test('H2: unsubscribe links keep working after the session secret is rotated', {
 });
 
 // ---------------- Data integrity ----------------
-test('I1: businesses whose "website" is a social profile are not merged into one record', { todo: 'QA-002' }, () => {
+test('I1: businesses whose "website" is a social profile are not merged into one record', () => {
   const a = ingestRecord({ name: 'Joe\'s Plumbing', lat: 35.70, lng: -78.60, zip: '27603', website: 'https://www.facebook.com/joesplumbing', source: 'test fixture' });
   const b = ingestRecord({ name: 'Smile Bright Dental', lat: 35.90, lng: -78.70, zip: '27615', website: 'https://www.facebook.com/smilebrightdental', source: 'test fixture' });
   assert.notEqual(a.businessId, b.businessId, `merged: ${domainOf('https://www.facebook.com/x')} used as a dedupe key`);
 });
 
-test('I2: franchise branches at different addresses stay separate records', { todo: 'QA-002' }, () => {
+test('I2: franchise branches at different addresses stay separate records', () => {
   const a = ingestRecord({ name: 'Sport Clips Raleigh North', lat: 35.88, lng: -78.62, zip: '27615', website: 'https://www.sportclips.com/nc/raleigh-north', source: 'test fixture' });
   const b = ingestRecord({ name: 'Sport Clips Garner', lat: 35.70, lng: -78.61, zip: '27529', website: 'https://www.sportclips.com/nc/garner', source: 'test fixture' });
   assert.notEqual(a.businessId, b.businessId);
@@ -214,11 +217,11 @@ test('G1: Google Places search covers the requested 50-mile radius', { todo: 'QA
 });
 
 // ---------------- Security ----------------
-test('S1: every mutating API route rejects a viewer, except the assistant and marking notifications read', async () => {
+test('S1: every mutating API route rejects a viewer, except the assistant, marking notifications read and changing their own password', async () => {
   const cookie = await login('viewer@qa.test', 'viewer-pass-123456');
   const src = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
   const routes = [...src.matchAll(/app\.(post|put|patch|delete)\('(\/api\/[^']+)'/g)].map(([, m, p]) => [m.toUpperCase(), p])
-    .filter(([, p]) => !/^\/api\/(public|auth)\//.test(p) && !['/api/assistant', '/api/notifications/read'].includes(p));
+    .filter(([, p]) => !/^\/api\/(public|auth)\//.test(p) && !['/api/assistant', '/api/notifications/read', '/api/me/password'].includes(p));
   assert.ok(routes.length > 40);
   for (const [m, p] of routes) {
     const res = await api(cookie, p.replace(':id', '1').replace(':name', 'scout').replace(':group', 'company'), m, {});
@@ -226,7 +229,7 @@ test('S1: every mutating API route rejects a viewer, except the assistant and ma
   }
 });
 
-test('S2: a viewer cannot draft outreach or run discovery through the assistant', { todo: 'QA-001' }, async () => {
+test('S2: a viewer cannot draft outreach or run discovery through the assistant', async () => {
   // Precondition: a qualified lead with no outreach yet, i.e. exactly what the outreach agent drafts for.
   const r = await lead();
   run(`UPDATE leads SET stage = 'qualified', suppressed = 0 WHERE id = ?`, r.leadId);
@@ -246,7 +249,7 @@ test('S3: tampered or forged session cookies are rejected', async () => {
   assert.equal((await api('', '/api/me')).status, 401);
 });
 
-test('S4: a session token stops working after logout', { todo: 'QA-010' }, async () => {
+test('S4: a session token stops working after logout', async () => {
   const cookie = await login('viewer@qa.test', 'viewer-pass-123456');
   await api(cookie, '/api/auth/logout', 'POST', {});
   assert.equal((await api(cookie, '/api/me')).status, 401, 'stolen/old cookie still valid for up to 12h after logout');
@@ -307,7 +310,7 @@ test('S11: provider markSent requires approval first', () => {
 });
 
 // ---------------- Privacy & account lifecycle ----------------
-test('P1: a privacy erasure request removes the person\'s email, name and phone everywhere', { todo: 'QA-013' }, async () => {
+test('P1: a privacy erasure request removes the person\'s email, name and phone everywhere', async () => {
   await submitInbound('consultation', { name: 'Erin Erasure', email: 'erin@erase.test', phone: '919-555-0142', business: 'Erin Co', zip: '27610', message: 'Call me', consent: true });
   const cookie = await login('admin@qa.test', 'admin-pass-123456');
   assert.equal((await api(cookie, '/api/privacy/forget', 'POST', { email: 'erin@erase.test' })).status, 200);
@@ -315,9 +318,73 @@ test('P1: a privacy erasure request removes the person\'s email, name and phone 
   assert.equal(left.length, 0, 'inbound_submissions.payload still holds the plaintext email/name/phone');
 });
 
-test('P2: an admin can deactivate a user (offboarding) and that user is signed out', { todo: 'QA-014' }, async () => {
+test('P2: an admin can deactivate a user (offboarding) and that user is signed out', async () => {
   const cookie = await login('admin@qa.test', 'admin-pass-123456');
   const u = one(`SELECT id FROM users WHERE email = 'rep@qa.test'`);
+  const repCookie = await login('rep@qa.test', 'rep-pass-123456');
+  assert.equal((await api(repCookie, '/api/me')).status, 200);
   const res = await api(cookie, `/api/users/${u.id}`, 'DELETE');
   assert.ok(res.status < 400, `no way to remove or disable a user from the app (DELETE /api/users/:id -> ${res.status})`);
+  assert.equal((await api(repCookie, '/api/me')).status, 401, 'existing session of the disabled user still works');
+  const again = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.7' }, body: JSON.stringify({ email: 'rep@qa.test', password: 'rep-pass-123456' }) });
+  assert.equal(again.status, 401, 'disabled user can still sign in');
+  const self = await api(cookie, `/api/users/${one(`SELECT id FROM users WHERE email = 'admin@qa.test'`).id}`, 'DELETE');
+  assert.equal(self.status, 400, 'an admin cannot disable their own account');
+});
+
+test('P3: changing your password signs out your other sessions but keeps this one', async () => {
+  const a = await login('viewer@qa.test', 'viewer-pass-123456');
+  const b = await login('viewer@qa.test', 'viewer-pass-123456');
+  const res = await api(a, '/api/me/password', 'POST', { current: 'viewer-pass-123456', password: 'viewer-pass-NEW-7890' });
+  assert.equal(res.status, 200);
+  const a2 = res.headers.get('set-cookie').split(';')[0];
+  assert.equal((await api(b, '/api/me')).status, 401, 'other session revoked');
+  assert.equal((await api(a2, '/api/me')).status, 200, 'this session continues with the reissued cookie');
+  assert.equal((await api(a2, '/api/me/password', 'POST', { current: 'wrong-password-xx', password: 'another-pass-1234' })).status, 400);
+});
+
+test('P4: erasure also redacts the person from outreach text, activity and signals, and keeps them suppressed', async () => {
+  const r = await lead('dana.erase@erase2.test', { contacts: [{ email: 'dana.erase@erase2.test', name: 'Dana Eraseme', source: 'test fixture' }] });
+  const o = await draftOutreach(r.leadId);
+  await approveOutreach(o.id, admin, resendStub());
+  await recordResponse(o.id, 'Thanks, this is Dana Eraseme, call me at 919-555-0177 or dana.erase@erase2.test');
+  const cookie = await login('admin@qa.test', 'admin-pass-123456');
+  const out = await (await api(cookie, '/api/privacy/forget', 'POST', { email: 'dana.erase@erase2.test' })).json();
+  assert.ok(out.suppressed);
+  const blob = JSON.stringify([all('SELECT * FROM outreach WHERE lead_id = ?', r.leadId), all('SELECT * FROM activities WHERE lead_id = ?', r.leadId), all('SELECT * FROM signals WHERE business_id = ?', r.businessId), all('SELECT * FROM contacts WHERE business_id = ?', r.businessId)]);
+  for (const t of ['dana.erase@erase2.test', 'Dana Eraseme', '555-0177']) assert.ok(!blob.includes(t), `still present: ${t}`);
+  assert.ok(one('SELECT 1 FROM suppression WHERE email_hash = ?', emailHash('dana.erase@erase2.test')));
+});
+
+test('P5: inbound form submissions are stored encrypted', async () => {
+  const r = await submitInbound('consultation', { name: 'Cipher Person', email: 'cipher@enc.test', phone: '919-555-0199', business: 'Cipher Co', zip: '27610', consent: true });
+  const raw = one('SELECT payload FROM inbound_submissions WHERE id = ?', r.submissionId).payload;
+  assert.match(raw, /^v1:/);
+  assert.ok(!raw.includes('cipher@enc.test') && !raw.includes('Cipher Person'));
+});
+
+test('B4: after a failed send the draft can be approved again and is sent exactly once', async () => {
+  const r = await lead();
+  const o = await draftOutreach(r.leadId);
+  await assert.rejects(approveOutreach(o.id, admin, resendStub({ status: 503 })));
+  assert.match(JSON.stringify(one('SELECT compliance FROM outreach WHERE id = ?', o.id)), /Last send attempt failed/);
+  const ok = resendStub();
+  await approveOutreach(o.id, admin, ok);
+  assert.equal(ok.calls.length, 1);
+  assert.equal(one('SELECT status FROM outreach WHERE id = ?', o.id).status, 'sent');
+});
+
+test('S12: a rep can still use the assistant to draft outreach (role check is not over-broad)', async () => {
+  const r = await lead();
+  run(`UPDATE leads SET stage = 'qualified', suppressed = 0 WHERE id = ?`, r.leadId);
+  const before = one('SELECT COUNT(*) n FROM outreach').n;
+  const cookie = await login('manager@qa.test', 'manager-pass-123456');
+  await api(cookie, '/api/assistant', 'POST', { text: 'draft outreach emails for my top 3 leads' });
+  assert.ok(one('SELECT COUNT(*) n FROM outreach').n > before);
+});
+
+test('I4: the same business seen twice by different providers still merges', () => {
+  const a = ingestRecord({ name: 'Raleigh Family Dental', lat: 35.80, lng: -78.64, zip: '27605', website: 'https://raleighfamilydental.test', source: 'osm' });
+  const b = ingestRecord({ name: 'Raleigh Family Dental PLLC', lat: 35.8001, lng: -78.6401, zip: '27605', website: 'http://www.raleighfamilydental.test/contact', source: 'google_places' });
+  assert.equal(a.businessId, b.businessId);
 });

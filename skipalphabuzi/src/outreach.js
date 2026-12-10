@@ -179,17 +179,39 @@ export async function approveOutreach(id, user, fetchImpl = fetch) {
   if (!o) throw new Error('Not found');
   if (o.status !== 'pending_approval') throw new Error(`Cannot approve a ${o.status} message`);
   if (s.outreach.requireApproval && !s.outreach.approverRoles.includes(user.role)) throw new Error(`Your role (${user.role}) cannot approve outreach`);
-  const contact = o.contact_id ? one('SELECT * FROM contacts WHERE id = ?', o.contact_id) : null;
-  if (s.deliverability.verifyBeforeApproval && needsVerification(contact, s.deliverability)) await verifyContact(contact.id);
-  const compliance = complianceCheck(o, s);
-  if (!compliance.ok) { update('outreach', id, { compliance, status: 'blocked' }); throw new Error(`Blocked: ${compliance.blockers.join(' ')}`); }
-  const sentToday = one(`SELECT COUNT(*) n FROM outreach WHERE status = 'sent' AND step >= 1 AND is_demo = 0 AND sent_at >= ?`, new Date().toISOString().slice(0, 10)).n;
-  const cap = effectiveDailyCap(s);
-  if (!o.is_demo && sentToday >= cap.cap) throw new Error(cap.warmup ? `Warm-up limit for today reached (${cap.cap} sends, day ${cap.day + 1} of the ramp)` : `Daily send cap (${cap.cap}) reached`);
-  update('outreach', id, { status: 'approved', approved_by: user.id, approved_at: now(), compliance });
-  logActivity(o.lead_id, 'outreach_approved', `Approved by ${user.email}`, user.email, o.is_demo);
-  if (s.outreach.provider === 'resend' && config.resendKey && !o.is_demo) return sendViaResend(id, s, fetchImpl);
-  return getOutreach(id);
+  // Claim the draft atomically so two approvals (double click, two managers, assistant + button)
+  // can never both send it. Whoever loses the race gets "Cannot approve a sending message".
+  if (run(`UPDATE outreach SET status = 'sending' WHERE id = ? AND status = 'pending_approval'`, id).changes !== 1)
+    throw new Error(`Cannot approve a ${one('SELECT status FROM outreach WHERE id = ?', id)?.status || 'missing'} message`);
+  let released = false;
+  const release = (fields = {}) => { released = true; update('outreach', id, { status: 'pending_approval', ...fields }); };
+  try {
+    const contact = o.contact_id ? one('SELECT * FROM contacts WHERE id = ?', o.contact_id) : null;
+    if (s.deliverability.verifyBeforeApproval && needsVerification(contact, s.deliverability)) await verifyContact(contact.id);
+    const compliance = complianceCheck(o, s);
+    if (!compliance.ok) { released = true; update('outreach', id, { compliance, status: 'blocked' }); throw new Error(`Blocked: ${compliance.blockers.join(' ')}`); }
+    const sentToday = one(`SELECT COUNT(*) n FROM outreach WHERE status = 'sent' AND step >= 1 AND is_demo = 0 AND sent_at >= ?`, new Date().toISOString().slice(0, 10)).n;
+    const cap = effectiveDailyCap(s);
+    if (!o.is_demo && sentToday >= cap.cap) throw new Error(cap.warmup ? `Warm-up limit for today reached (${cap.cap} sends, day ${cap.day + 1} of the ramp)` : `Daily send cap (${cap.cap}) reached`);
+    update('outreach', id, { status: 'approved', approved_by: user.id, approved_at: now(), compliance });
+    logActivity(o.lead_id, 'outreach_approved', `Approved by ${user.email}`, user.email, o.is_demo);
+    if (s.outreach.provider === 'resend' && config.resendKey && !o.is_demo) {
+      try { return await sendViaResend(id, s, fetchImpl); }
+      catch (e) {
+        // Nothing was confirmed as sent: put the draft back in the approval queue so it can be retried.
+        // The provider idempotency key stops a retry from sending twice if the first call did go out.
+        const warnings = [...(compliance.warnings || []).filter((w) => !/^Last send attempt failed/.test(w)), `Last send attempt failed (${now().slice(0, 16).replace('T', ' ')} UTC): ${e.message}. Approve again to retry.`];
+        release({ compliance: { ...compliance, warnings }, approved_by: null, approved_at: null });
+        insert('notifications', { type: 'send_failed', title: `Email not sent: ${e.message}`, lead_id: o.lead_id, user_id: user.id });
+        logActivity(o.lead_id, 'outreach_send_failed', e.message, 'provider:resend', o.is_demo);
+        throw e;
+      }
+    }
+    return getOutreach(id);
+  } catch (e) {
+    if (!released && one('SELECT status FROM outreach WHERE id = ?', id)?.status === 'sending') release();
+    throw e;
+  }
 }
 
 async function sendViaResend(id, s, fetchImpl, { countsAsResponse = true } = {}) {
@@ -197,7 +219,7 @@ async function sendViaResend(id, s, fetchImpl, { countsAsResponse = true } = {})
   const c = one('SELECT * FROM contacts WHERE id = ?', o.contact_id);
   const url = unsubscribeUrl(o.lead_id, o.contact_id);
   const r = await fetchImpl('https://api.resend.com/emails', {
-    method: 'POST', headers: { Authorization: `Bearer ${config.resendKey}`, 'Content-Type': 'application/json' },
+    method: 'POST', headers: { Authorization: `Bearer ${config.resendKey}`, 'Content-Type': 'application/json', 'Idempotency-Key': `outreach-${id}` },
     body: JSON.stringify({ from: `${s.company.senderName} <${s.company.senderEmail}>`, to: [decrypt(c.email_enc)], subject: o.subject, text: o.body,
       headers: { 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' } })
   });
@@ -255,19 +277,43 @@ export function rejectOutreach(id, user, reason = '') {
 }
 
 const REPLY_TOOL = {
-  name: 'classify_reply', description: 'Classify a prospect reply.',
+  name: 'classify_reply', description: 'Classify a prospect reply. Any request to stop contact, in any wording (STOP, lose my number, don\'t email me), is unsubscribe. A referral to another person or a "not now, later" reply is neutral, not negative. A refusal that mentions calling ("don\'t call me") is never positive.',
   input_schema: { type: 'object', properties: {
     classification: { type: 'string', enum: ['positive', 'neutral', 'negative', 'unsubscribe', 'out_of_office'] },
     meetingRequested: { type: 'boolean' }, summary: { type: 'string' } }, required: ['classification', 'meetingRequested', 'summary'] }
 };
+// Order matters: opt-outs first (so "don't email me" never reads as interest), then auto-replies,
+// referrals and "not now" (which keep the conversation alive), then declines, and only then interest.
+const OPT_OUT = [
+  /^\s*(stop|stop all|unsubscribe|remove|remove me|end|cancel|quit|opt out)\s*[.!]*\s*$/,
+  /\b(unsubscribe|remove me|take me off|opt(?:-|\s)?out|do not contact|don't contact|leave me alone|lose my (?:number|email|address|info)|stop (?:emailing|contacting|messaging|calling|texting|sending|writing))\b/,
+  /\b(?:don't|do not|dont|never)\s+(?:ever\s+)?(?:email|e-mail|contact|message|text|write to|reach out to|send)\s+(?:me|us)\b/,
+  /\b(?:delete|erase|purge|remove)\s+(?:all\s+)?(?:my|our)\s+(?:contact|info|information|details|data|email|e-mail|address|number)\b/,
+  /\bopt\s+(?:me|us)\s+out\b/,
+  /\b(?:remove|take)\s+(?:me|us|my (?:email|address|name|info)|our (?:email|address|info))\s+(?:off|from)\b/
+];
+const OUT_OF_OFFICE = /\b(out of (?:the )?office|on vacation|auto-?reply|automatic reply|away until|on leave|limited access to email)\b/;
+const REFERRAL = /\b(pass(?:ing|ed)? (?:this|it|that|your (?:email|message|info)) (?:along|on)|forward(?:ed|ing)? (?:this|it|that|your)|(?:talk|speak|reach out|write) to (?:my|our)|(?:not|isn't|wrong) the right (?:person|contact)|try (?:our|my)|(?:cc'?d|copying) (?:my|our)|makes? (?:these|the|those|that) decisions?|(?:handles|in charge of) (?:this|that|vendors|marketing|it))\b/;
+const NOT_NOW = /\b(not (?:right )?now|maybe (?:next|in|later|after)|next (?:quarter|year|month)|in the (?:spring|summer|fall|autumn|winter|new year)|circle back|check back|reach out (?:again )?(?:in|later|after)|later (?:this|in the) year|slammed|swamped|too busy right now|after the holidays)\b/;
+const DECLINE = [
+  /\b(not interested|no thanks|no,? thank|we're all set|we are all set|already have|not a fit|no budget|no need|didn't work for us|did not work for us|not for us)\b/,
+  /\b(?:don't|do not|dont|can't|cannot|won't)\s+(?:have\s+)?(?:the\s+)?(?:time|budget|need)\b/,
+  /\b(?:don't|do not|dont|never)\s+(?:ever\s+)?call\b/,
+  /^\s*(no|nope|pass|no\.|not interested)\s*[.!]*\s*$/
+];
+const MEETING = /\b(call|meet|chat|talk|schedule|calendar|available|tuesday|wednesday|thursday|friday|monday|next week|demo|zoom|phone)\b/;
+const INTEREST = /\b(interested|sounds good|sounds great|tell me more|more info|pricing|price|prices|quote|cost|how much|rates|yes|next step|let's|lets|send (?:me|over)|go ahead)\b/;
+
 export function rulesClassify(text) {
-  const t = text.toLowerCase();
-  if (/\b(unsubscribe|remove me|stop emailing|do not contact|opt out|take me off)\b/.test(t)) return { classification: 'unsubscribe', meetingRequested: false, summary: 'Asked to be removed.' };
-  if (/\b(out of (the )?office|on vacation|auto-?reply|away until)\b/.test(t)) return { classification: 'out_of_office', meetingRequested: false, summary: 'Auto-reply.' };
-  if (/\b(not interested|no thanks|no, thank|we're all set|we are all set|already have|not a fit|pass)\b/.test(t)) return { classification: 'negative', meetingRequested: false, summary: 'Declined.' };
-  const meeting = /\b(call|meet|chat|talk|schedule|calendar|available|tuesday|wednesday|thursday|friday|monday|next week)\b/.test(t);
-  if (meeting || /\b(interested|sounds good|tell me more|pricing|quote|how much|yes)\b/.test(t)) return { classification: 'positive', meetingRequested: meeting, summary: meeting ? 'Interested and open to a call.' : 'Interested.' };
-  return { classification: 'neutral', meetingRequested: false, summary: 'Replied without a clear decision.' };
+  const t = String(text || '').toLowerCase().replace(/[\u2018\u2019]/g, "'").trim();
+  if (OPT_OUT.some((r) => r.test(t))) return { classification: 'unsubscribe', meetingRequested: false, summary: 'Asked to stop being contacted.' };
+  if (OUT_OF_OFFICE.test(t)) return { classification: 'out_of_office', meetingRequested: false, summary: 'Auto-reply.' };
+  if (REFERRAL.test(t)) return { classification: 'neutral', meetingRequested: false, summary: 'Referred you to someone else — follow up with that person.', intent: 'referral' };
+  if (NOT_NOW.test(t) && !DECLINE[0].test(t.replace(/not (?:right )?now/g, ''))) return { classification: 'neutral', meetingRequested: false, summary: 'Not now — follow up later.', intent: 'timing' };
+  if (DECLINE.some((r) => r.test(t))) return { classification: 'negative', meetingRequested: false, summary: 'Declined.' };
+  const meeting = MEETING.test(t);
+  if (meeting || INTEREST.test(t)) return { classification: 'positive', meetingRequested: meeting, summary: meeting ? 'Interested and open to a call.' : /pric|quote|cost|how much|rates/.test(t) ? 'Asked about pricing.' : 'Interested.' };
+  return { classification: 'neutral', meetingRequested: false, summary: 'Replied without a clear decision — read it and decide the next step.' };
 }
 
 /** Response detection: classify a reply and update signals, stage, suppression. */

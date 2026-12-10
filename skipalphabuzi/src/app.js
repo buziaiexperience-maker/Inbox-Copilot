@@ -24,6 +24,7 @@ import { startScheduler } from './scheduler.js';
 import { slaQueue, slaStats, markResponded, checkSlas, CHANNELS, BUCKETS } from './sla.js';
 import { handleEmailEvent, verifySvix, sendingHealth, domainHealth, resumeSending, pauseSending, effectiveDailyCap, verifyContact, verifyStaleContacts, checkCircuit } from './deliverability.js';
 import { qualityReport, qualityScore, markClosed, reopenBusiness } from './dataquality.js';
+import { erasePerson } from './privacy.js';
 import { setupStatus } from './golive.js';
 import { today } from './today.js';
 import { LOST_REASONS, DIMENSIONS, calibration, attribution, lostReasons, stageFlow, modelStatus, trainModel } from './revenue.js';
@@ -120,16 +121,21 @@ export function createApp() {
   app.post('/api/auth/login', loginLimit, (req, res) => {
     const { email, password } = req.body || {};
     const u = one('SELECT * FROM users WHERE email = ?', String(email || '').toLowerCase().trim());
-    if (!u || !verifyPassword(String(password || ''), u.pw_hash)) {
+    if (!u || u.disabled_at || !verifyPassword(String(password || ''), u.pw_hash)) {
       insert('audit_log', { action: 'auth.login_failed', detail: { email: String(email || '').slice(0, 100) }, ip: req.ip });
       return res.status(401).json({ error: 'Wrong email or password' });
     }
     const secure = req.secure ? '; Secure' : '';
-    res.set('Set-Cookie', `sab=${signSession({ uid: u.id })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`);
+    res.set('Set-Cookie', `sab=${signSession({ uid: u.id, sv: u.session_version || 0 })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`);
     insert('audit_log', { user_id: u.id, action: 'auth.login', ip: req.ip });
     res.json({ id: u.id, email: u.email, name: u.name, role: u.role });
   });
-  app.post('/api/auth/logout', (_q, res) => { res.set('Set-Cookie', 'sab=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ ok: true }); });
+  // Logging out revokes this user's sessions everywhere (a copied cookie stops working too).
+  app.post('/api/auth/logout', (req, res) => {
+    const sess = verifySession(cookie(req, 'sab'));
+    if (sess) run('UPDATE users SET session_version = session_version + 1 WHERE id = ? AND session_version = ?', sess.uid, sess.sv || 0);
+    res.set('Set-Cookie', 'sab=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ ok: true });
+  });
 
   // Static files: index.html is never cached and points at content-hashed app.js/styles.css URLs,
   // which can then be cached for a year; vendor files (fixed versions) for a week.
@@ -153,8 +159,10 @@ export function createApp() {
   // Everything under /api below requires a session.
   app.use('/api', (req, res, next) => {
     const s = verifySession(cookie(req, 'sab'));
-    const u = s && one('SELECT id, email, name, role FROM users WHERE id = ?', s.uid);
-    if (!u) return res.status(401).json({ error: 'Sign in required' });
+    const row = s && one('SELECT id, email, name, role, disabled_at, session_version FROM users WHERE id = ?', s.uid);
+    // Disabled users and revoked sessions (logout, password change, deactivation) are rejected.
+    if (!row || row.disabled_at || (s.sv || 0) !== (row.session_version || 0)) return res.status(401).json({ error: 'Sign in required' });
+    const u = { id: row.id, email: row.email, name: row.name, role: row.role };
     req.user = u;
     // CSRF: SameSite=Strict cookie + JSON-only mutations
     if (!['GET', 'HEAD'].includes(req.method) && !req.is('application/json') && Number(req.get('content-length') || 0) > 0) return res.status(415).json({ error: 'JSON required' });
@@ -207,7 +215,7 @@ export function createApp() {
     if (!['draft', 'assign', 'stage', 'close'].includes(action)) throw new Error('Unknown bulk action');
     if (action === 'assign' && ROLES.indexOf(req.user.role) < ROLES.indexOf('manager')) throw Object.assign(new Error('Requires manager role'), { status: 403 });
     if (action === 'draft') list = list.slice(0, 50);
-    const target = action === 'assign' ? one('SELECT id, email, name FROM users WHERE id = ?', params.userId) : null;
+    const target = action === 'assign' ? one('SELECT id, email, name FROM users WHERE id = ? AND disabled_at IS NULL', params.userId) : null;
     if (action === 'assign' && !target) throw new Error('Choose who to assign to');
     const results = [];
     for (const id of list) {
@@ -308,10 +316,7 @@ export function createApp() {
   app.post('/api/suppression', rep, h((req, res) => { if (!isEmail(req.body?.email)) throw new Error('Valid email required'); suppress(req.body.email, req.body.reason || 'manual', req.user.email); for (const c of all('SELECT business_id FROM contacts WHERE email_hash = ?', emailHash(req.body.email))) run('UPDATE leads SET suppressed = 1 WHERE business_id = ?', c.business_id); rescoreAll(); res.json({ ok: true }); }));
   app.post('/api/privacy/forget', mgr, h((req, res) => {
     if (!isEmail(req.body?.email)) throw new Error('Valid email required');
-    const hsh = emailHash(req.body.email);
-    const r = run('DELETE FROM contacts WHERE email_hash = ?', hsh);
-    suppress(req.body.email, 'erasure request', req.user.email);
-    res.json({ deletedContacts: Number(r.changes), suppressed: true });
+    res.json(erasePerson(req.body.email, { actor: req.user.email, suppress }));
   }));
   app.get('/api/campaigns', (_q, res) => res.json(all('SELECT * FROM campaigns ORDER BY id DESC').map((c) => ({ ...c, steps: J(c.steps, []), variants: J(c.variants, []) }))));
   app.post('/api/campaigns', mgr, h((req, res) => {
@@ -490,7 +495,7 @@ export function createApp() {
   }));
   app.post('/api/sla/:id/assign', mgr, h((req, res) => {
     const r = one('SELECT * FROM response_slas WHERE id = ?', req.params.id);
-    const u = one('SELECT id, name, email FROM users WHERE id = ?', req.body?.userId);
+    const u = one('SELECT id, name, email FROM users WHERE id = ? AND disabled_at IS NULL', req.body?.userId);
     if (!r || !u) throw Object.assign(new Error('Deadline or user not found'), { status: 404 });
     update('response_slas', r.id, { owner_id: u.id });
     update('leads', r.lead_id, { owner_id: u.id });
@@ -498,8 +503,38 @@ export function createApp() {
     insert('notifications', { type: 'sla_assigned', title: `Assigned to you: respond by ${r.due_at.slice(11, 16)} UTC`, lead_id: r.lead_id, user_id: u.id });
     res.json({ ok: true });
   }));
-  app.get('/api/team', (_q, res) => res.json(all(`SELECT id, name, email, role FROM users WHERE role IN ('rep','manager','admin') ORDER BY role, email`)));
-  app.get('/api/users', admin, (_q, res) => res.json(all('SELECT id, email, name, role, created_at FROM users')));
+  app.get('/api/team', (_q, res) => res.json(all(`SELECT id, name, email, role FROM users WHERE role IN ('rep','manager','admin') AND disabled_at IS NULL ORDER BY role, email`)));
+  app.get('/api/users', admin, (_q, res) => res.json(all('SELECT id, email, name, role, created_at, disabled_at FROM users ORDER BY disabled_at IS NOT NULL, email')));
+  const sessionCookie = (req, u) => `sab=${signSession({ uid: u.id, sv: u.session_version || 0 })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${req.secure ? '; Secure' : ''}`;
+  // Offboarding: disable (not delete, so history and audit stay intact), sign out everywhere,
+  // and hand their open leads and response deadlines to the admin doing it.
+  app.delete('/api/users/:id', admin, h((req, res) => {
+    const u = one('SELECT * FROM users WHERE id = ?', req.params.id);
+    if (!u) throw new Error('User not found');
+    if (u.id === req.user.id) throw new Error('You cannot disable your own account');
+    if (u.role === 'admin' && !one(`SELECT 1 FROM users WHERE role = 'admin' AND disabled_at IS NULL AND id <> ?`, u.id)) throw new Error('Cannot disable the last active admin');
+    run('UPDATE users SET disabled_at = ?, session_version = session_version + 1 WHERE id = ?', now(), u.id);
+    const leads = run(`UPDATE leads SET owner_id = ? WHERE owner_id = ? AND stage NOT IN ('won','lost')`, req.user.id, u.id).changes;
+    const slas = run(`UPDATE response_slas SET owner_id = ? WHERE owner_id = ? AND status IN ('open','breached')`, req.user.id, u.id).changes;
+    run('UPDATE tasks SET owner_id = ? WHERE owner_id = ? AND done_at IS NULL', req.user.id, u.id);
+    res.json({ ok: true, disabled: u.email, reassignedLeads: Number(leads), reassignedDeadlines: Number(slas) });
+  }));
+  app.post('/api/users/:id/enable', admin, h((req, res) => { run('UPDATE users SET disabled_at = NULL WHERE id = ?', req.params.id); res.json({ ok: true }); }));
+  app.post('/api/users/:id/password', admin, h((req, res) => {
+    const pw = String(req.body?.password || '');
+    if (pw.length < 10) throw new Error('Password must be at least 10 characters');
+    if (!run('UPDATE users SET pw_hash = ?, session_version = session_version + 1 WHERE id = ?', hashPassword(pw), req.params.id).changes) throw new Error('User not found');
+    res.json({ ok: true });
+  }));
+  app.post('/api/me/password', h((req, res) => {
+    const { current, password } = req.body || {};
+    const u = one('SELECT * FROM users WHERE id = ?', req.user.id);
+    if (!verifyPassword(String(current || ''), u.pw_hash)) throw Object.assign(new Error('Current password is wrong'), { status: 400 });
+    if (String(password || '').length < 10) throw new Error('New password must be at least 10 characters');
+    run('UPDATE users SET pw_hash = ?, session_version = session_version + 1 WHERE id = ?', hashPassword(String(password)), u.id);
+    res.set('Set-Cookie', sessionCookie(req, one('SELECT * FROM users WHERE id = ?', u.id))); // stay signed in here, signed out elsewhere
+    res.json({ ok: true });
+  }));
   app.post('/api/users', admin, h((req, res) => {
     const { email, name, role = 'rep', password } = req.body || {};
     if (!isEmail(email) || !ROLES.includes(role) || String(password || '').length < 10) throw new Error('Valid email, role and a password of 10+ characters required');

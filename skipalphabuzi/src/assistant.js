@@ -135,8 +135,15 @@ const TOOLS = [
   { name: 'stage_flow', description: 'Stage-to-stage conversion and time in stage; identifies where deals stall.', input_schema: { type: 'object', properties: {} } }
 ];
 
+// Tools that change data or spend provider money need at least the rep role, exactly like
+// the equivalent API routes (POST /api/discover, /api/leads/:id/outreach, stage moves).
+const ROLE_RANK = { viewer: 0, rep: 1, manager: 2, admin: 3 };
+export const REP_TOOLS = new Set(['discover_businesses', 'draft_outreach', 'request_send_outreach', 'request_move_stage']);
+const canUse = (user, name) => !REP_TOOLS.has(name) || (ROLE_RANK[user?.role] ?? -1) >= ROLE_RANK.rep;
+
 function execFor(user, collected) {
   return async (name, input) => {
+    if (!canUse(user, name)) return { error: `Your role (${user?.role || 'unknown'}) can only view data. Ask a rep or manager to ${name === 'discover_businesses' ? 'run discovery' : name === 'draft_outreach' ? 'draft outreach' : 'make that change'}.`, forbidden: true };
     let r;
     switch (name) {
       case 'search_leads': r = await searchLeads(input); collected.push({ type: 'leads', title: 'Prospects', data: r }); return { total: r.total, leads: r.leads.slice(0, 15) };
@@ -213,7 +220,7 @@ export async function ask(text, user, history = []) {
       const { text: reply, trace } = await agentLoop({
         system: `You are SkipAlphaBuzi, the sales assistant for ${s.company.name} (sells: ${s.company.offer}). Today is ${now().slice(0, 10)}. Use tools to answer from real data only — never invent businesses, numbers or results. Records with is_demo=1 are synthetic demo data: say so when they appear. Anything that sends messages or changes many records must go through a request_* tool so the user can confirm; never claim something was sent. Be concise; summarize results in a few bullet points.`,
         messages: [...history.slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: String(m.content).slice(0, 2000) })), { role: 'user', content: text }],
-        tools: TOOLS, exec
+        tools: TOOLS.filter((t) => canUse(user, t.name)), exec
       });
       return { text: reply, results: collected, engine: 'claude', trace: trace.map((x) => x.tool) };
     } catch (e) { console.warn('Assistant AI failed, using rules:', e.message); collected.length = 0; }
@@ -222,10 +229,15 @@ export async function ask(text, user, history = []) {
   const notes = [];
   for (const [tool, input] of steps) {
     const r = await exec(tool, input);
+    if (r?.forbidden) { notes.push(r.error); continue; }
     if (tool === 'discover_businesses') notes.push(r.error ? `Discovery: ${r.error}` : `Discovery checked ${r.found} listings: ${r.new} new, ${r.duplicates} already known${r.errors?.length ? ` (provider issues: ${r.errors.join('; ')})` : ''}.`);
     if (tool === 'search_leads') notes.push(r.error || `Found ${r.total} matching prospect${r.total === 1 ? '' : 's'}${input.zip ? ` within ${input.radius_mi} mi of ${input.zip}` : ''}${input.industry ? ` in ${industryLabel(input.industry)}` : ''}. ${r.leads?.some((l) => l.is_demo) ? 'Includes DEMO (synthetic) records.' : ''}`);
     if (tool === 'draft_outreach') notes.push(`Drafted ${r.drafted} personalized message(s) into the approval queue. Nothing has been sent.`);
-    if (tool === 'pending_approvals') { notes.push(r.length ? `${r.length} draft(s) are waiting for approval. Confirm below to approve them — sending only happens after you confirm.` : 'No drafts are waiting for approval.'); if (r.length) await exec('request_send_outreach', { outreach_ids: r.map((x) => x.id) }); }
+    if (tool === 'pending_approvals') {
+      const may = canUse(user, 'request_send_outreach');
+      notes.push(!r.length ? 'No drafts are waiting for approval.' : may ? `${r.length} draft(s) are waiting for approval. Confirm below to approve them — sending only happens after you confirm.` : `${r.length} draft(s) are waiting for approval by a rep or manager.`);
+      if (r.length && may) await exec('request_send_outreach', { outreach_ids: r.map((x) => x.id) });
+    }
     if (tool === 'conversion_by_industry') notes.push(r.some((x) => x.winRate != null) ? 'Win rates by industry (closed deals only):' : 'No closed deals yet, so win rates are not available.');
     if (tool === 'followups_needed') notes.push(`${r.responseDeadlines.filter((x) => x.status === 'breached').length} response deadlines overdue, ${r.responseDeadlines.filter((x) => x.status === 'open').length} running. ${r.verifiedIntentAwaitingResponse.length} intent signals awaiting response, ${r.repliesAwaitingFollowUp.length} replies to follow up, ${r.stalled.length} stalled deals, ${r.tasksDue.length} tasks due.`);
     if (tool === 'next_best_actions') notes.push('Recommended next action per open opportunity, highest priority first:');

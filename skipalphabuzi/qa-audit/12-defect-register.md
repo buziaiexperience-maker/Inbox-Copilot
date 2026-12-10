@@ -1,5 +1,7 @@
 # 12 — Defect register
 
+> **Update:** QA-001, 002, 003, 004, 005, 007, 008, 010, 013 and 014 were fixed after this register was written. See [17-remediation-status.md](17-remediation-status.md). The register below is the original baseline.
+
 Audit date: 2026-12-10 · Commit audited: `53bc1ef` (main) · Environment: local container, isolated SQLite databases, no production access, no real email.
 
 **Severity**

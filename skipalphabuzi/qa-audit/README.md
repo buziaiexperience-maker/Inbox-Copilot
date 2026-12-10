@@ -27,6 +27,7 @@ Nothing unexecuted is reported as PASS.
 | 14 | Commercial readiness scorecard | [14-commercial-scorecard.md](14-commercial-scorecard.md) |
 | 15 | Remediation roadmap | [15-remediation-roadmap.md](15-remediation-roadmap.md) |
 | 16 | Go / No-Go | [16-go-no-go.md](16-go-no-go.md) |
+| — | **Remediation status after the audit (P1 fixes)** | [17-remediation-status.md](17-remediation-status.md) |
 
 **Supporting material**
 - `scripts/`: the RBAC probe, AI evaluation, scale test and browser audit.

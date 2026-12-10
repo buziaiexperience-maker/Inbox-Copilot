@@ -1,0 +1,183 @@
+[api] POST /api/outreach/1/approve: Cannot approve a sent message
+[api] POST /api/leads/bulk: Select at least one lead
+[api] POST /api/leads/1/stage: Unknown stage undefined
+[api] POST /api/leads/1/signals: A source reference is required for every signal
+[api] POST /api/leads/1/contacts: Record where this contact came from (lawful source)
+[api] PATCH /api/outreach/1: Only unapproved drafts can be edited
+[api] POST /api/outreach/1/approve: Cannot approve a sent message
+[api] POST /api/outreach/1/sent: Only approved messages can be marked sent
+[api] POST /api/suppression: Valid email required
+[api] POST /api/agents/scout/run: Unknown agent scout
+[api] POST /api/assistant/confirm/1: No such pending action
+viewer  GET    /api/me                                  200
+viewer  GET    /api/meta                                200
+viewer  GET    /api/dashboard                           200
+viewer  GET    /api/geo                                 200
+viewer  GET    /api/activity                            200
+viewer  GET    /api/insights                            200
+viewer  GET    /api/report/weekly                       200
+viewer  GET    /api/leads                               200
+viewer  POST   /api/leads/bulk                          403
+viewer  GET    /api/leads/:id                           200
+viewer  PATCH  /api/leads/:id                           403
+viewer  POST   /api/leads/:id/stage                     403
+viewer  POST   /api/leads/:id/rescore                   403
+viewer  POST   /api/leads/:id/enrich                    403
+viewer  POST   /api/leads/:id/outreach                  403
+viewer  POST   /api/leads/:id/meeting                   403
+viewer  POST   /api/leads/:id/signals                   403
+viewer  POST   /api/leads/:id/contacts                  403
+viewer  POST   /api/leads/:id/tasks                     403
+viewer  POST   /api/tasks/:id/done                      403
+viewer  GET    /api/tasks                               200
+viewer  GET    /api/pipeline                            200
+viewer  GET    /api/outreach                            200
+viewer  PATCH  /api/outreach/:id                        403
+viewer  POST   /api/outreach/:id/approve                403
+viewer  POST   /api/outreach/:id/reject                 403
+viewer  POST   /api/outreach/:id/sent                   403
+viewer  POST   /api/outreach/:id/response               403
+viewer  POST   /api/outreach/:id/recheck                403
+viewer  GET    /api/suppression                         200
+viewer  POST   /api/suppression                         403
+viewer  POST   /api/privacy/forget                      403
+viewer  GET    /api/campaigns                           200
+viewer  POST   /api/campaigns                           403
+viewer  GET    /api/ab                                  200
+viewer  GET    /api/territories                         200
+viewer  POST   /api/territories                         403
+viewer  DELETE /api/territories/:id                     403
+viewer  POST   /api/territories/:id/discover            403
+viewer  POST   /api/discover                            403
+viewer  GET    /api/icps                                200
+viewer  POST   /api/icps                                403
+viewer  DELETE /api/icps/:id                            403
+viewer  POST   /api/import/leads                        403
+viewer  GET    /api/export/leads.csv                    403
+viewer  GET    /api/agents                              200
+viewer  POST   /api/agents/:name/run                    403
+viewer  POST   /api/assistant                           200
+viewer  POST   /api/assistant/confirm/:id               403
+viewer  GET    /api/notifications                       200
+viewer  POST   /api/notifications/read                  200
+viewer  GET    /api/settings                            200
+viewer  PUT    /api/settings/:group                     403
+viewer  GET    /api/setup                               403
+viewer  GET    /api/today                               200
+viewer  POST   /api/providers/test                      403
+viewer  GET    /api/revenue                             200
+viewer  GET    /api/revenue/flow                        200
+viewer  POST   /api/revenue/model/train                 403
+viewer  POST   /api/revenue/model/apply                 403
+viewer  GET    /api/deliverability                      200
+viewer  POST   /api/deliverability/domain-check         403
+viewer  POST   /api/deliverability/resume               403
+viewer  POST   /api/deliverability/pause                403
+viewer  GET    /api/data-quality                        200
+viewer  POST   /api/data-quality/verify                 403
+viewer  POST   /api/contacts/:id/verify                 403
+viewer  POST   /api/businesses/:id/close                403
+viewer  POST   /api/businesses/:id/reopen               403
+viewer  GET    /api/sla/queue                           200
+viewer  GET    /api/sla/stats                           200
+viewer  GET    /api/sla/meta                            200
+viewer  POST   /api/leads/:id/respond                   403
+viewer  POST   /api/sla/:id/assign                      403
+viewer  GET    /api/team                                200
+viewer  GET    /api/users                               403
+viewer  DELETE /api/users/:id                           403
+viewer  POST   /api/users/:id/enable                    403
+viewer  POST   /api/users/:id/password                  403
+viewer  POST   /api/me/password                         400
+viewer  POST   /api/users                               403
+viewer  GET    /api/audit                               403
+rep     GET    /api/me                                  200
+rep     GET    /api/meta                                200
+rep     GET    /api/dashboard                           200
+rep     GET    /api/geo                                 200
+rep     GET    /api/activity                            200
+rep     GET    /api/insights                            200
+rep     GET    /api/report/weekly                       200
+rep     GET    /api/leads                               200
+rep     POST   /api/leads/bulk                          400
+rep     GET    /api/leads/:id                           200
+rep     PATCH  /api/leads/:id                           200
+rep     POST   /api/leads/:id/stage                     400
+rep     POST   /api/leads/:id/rescore                   200
+rep     POST   /api/leads/:id/enrich                    200
+rep     POST   /api/leads/:id/outreach                  200
+rep     POST   /api/leads/:id/meeting                   200
+rep     POST   /api/leads/:id/signals                   400
+rep     POST   /api/leads/:id/contacts                  400
+rep     POST   /api/leads/:id/tasks                     200
+rep     POST   /api/tasks/:id/done                      200
+rep     GET    /api/tasks                               200
+rep     GET    /api/pipeline                            200
+rep     GET    /api/outreach                            200
+rep     PATCH  /api/outreach/:id                        400
+rep     POST   /api/outreach/:id/approve                403
+rep     POST   /api/outreach/:id/reject                 200
+rep     POST   /api/outreach/:id/sent                   400
+rep     POST   /api/outreach/:id/response               200
+rep     POST   /api/outreach/:id/recheck                200
+rep     GET    /api/suppression                         200
+rep     POST   /api/suppression                         400
+rep     POST   /api/privacy/forget                      403
+rep     GET    /api/campaigns                           200
+rep     POST   /api/campaigns                           403
+rep     GET    /api/ab                                  200
+rep     GET    /api/territories                         200
+rep     POST   /api/territories                         403
+rep     DELETE /api/territories/:id                     403
+rep     POST   /api/territories/:id/discover            SKIP(network)
+rep     POST   /api/discover                            SKIP(network)
+rep     GET    /api/icps                                200
+rep     POST   /api/icps                                403
+rep     DELETE /api/icps/:id                            403
+rep     POST   /api/import/leads                        403
+rep     GET    /api/export/leads.csv                    403
+rep     GET    /api/agents                              200
+rep     POST   /api/agents/:name/run                    400
+rep     POST   /api/assistant                           200
+rep     POST   /api/assistant/confirm/:id               400
+rep     GET    /api/notifications                       200
+rep     POST   /api/notifications/read                  200
+rep     GET    /api/settings                            200
+rep     PUT    /api/settings/:group                     403
+rep     GET    /api/setup                               403
+rep     GET    /api/today                               200
+rep     POST   /api/providers/test                      SKIP(network)
+rep     GET    /api/revenue                             200
+rep     GET    /api/revenue/flow                        200
+rep     POST   /api/revenue/model/train                 403
+rep     POST   /api/revenue/model/apply                 403
+rep     GET    /api/deliverability                      200
+rep     POST   /api/deliverability/domain-check         SKIP(network)
+rep     POST   /api/deliverability/resume               403
+rep     POST   /api/deliverability/pause                403
+rep     GET    /api/data-quality                        200
+rep     POST   /api/data-quality/verify                 SKIP(network)
+rep     POST   /api/contacts/:id/verify                 SKIP(network)
+rep     POST   /api/businesses/:id/close                200
+rep     POST   /api/businesses/:id/reopen               200
+rep     GET    /api/sla/queue                           200
+rep     GET    /api/sla/stats                           200
+rep     GET    /api/sla/meta                            200
+rep     POST   /api/leads/:id/respond                   200
+rep     POST   /api/sla/:id/assign                      403
+rep     GET    /api/team                                200
+rep     GET    /api/users                               403
+rep     DELETE /api/users/:id                           403
+rep     POST   /api/users/:id/enable                    403
+rep     POST   /api/users/:id/password                  403
+rep     POST   /api/me/password                         400
+rep     POST   /api/users                               403
+rep     GET    /api/audit                               403
+
+VIEWER mutations that succeeded (2xx/3xx): 2
+  POST /api/assistant -> 200
+  POST /api/notifications/read -> 200
+VIEWER mutations not rejected with 403: 3
+  POST /api/assistant -> 200
+  POST /api/notifications/read -> 200
+  POST /api/me/password -> 400

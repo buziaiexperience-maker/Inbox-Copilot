@@ -163,7 +163,9 @@ export function openDb(file = path.join(config.dataDir, 'skipalphabuzi.db')) {
     'ALTER TABLE outreach ADD COLUMN bounced_at TEXT', 'ALTER TABLE outreach ADD COLUMN complained_at TEXT',
     "ALTER TABLE businesses ADD COLUMN status TEXT NOT NULL DEFAULT 'active'", 'ALTER TABLE businesses ADD COLUMN status_reason TEXT', 'ALTER TABLE businesses ADD COLUMN quality_score INTEGER',
     'CREATE INDEX IF NOT EXISTS ix_out_provider ON outreach(provider_ref)',
-    'ALTER TABLE leads ADD COLUMN lost_reason_code TEXT', 'ALTER TABLE costs ADD COLUMN source TEXT'
+    'ALTER TABLE leads ADD COLUMN lost_reason_code TEXT', 'ALTER TABLE costs ADD COLUMN source TEXT',
+    'ALTER TABLE inbound_submissions ADD COLUMN email_hash TEXT', 'ALTER TABLE users ADD COLUMN disabled_at TEXT',
+    'ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0'
   ]) { try { db.exec(sql); } catch { /* already applied */ } }
   return db;
 }
