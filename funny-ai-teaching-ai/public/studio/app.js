@@ -29,7 +29,7 @@ $('#form').addEventListener('submit', async (e) => {
   $('#go').disabled = true;
   $('#status').textContent = 'The robots are writing… a full script can take a minute or two.';
   try {
-    const res = await fetch('api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch('api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-fait-request': '1' }, body: JSON.stringify(body) });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Something went wrong.');
     show(data.script, data.mode);

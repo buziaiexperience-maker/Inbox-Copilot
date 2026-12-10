@@ -1,58 +1,27 @@
-# Funny AI Teaching AI
+# Funny AI Teaching — content factory
 
-**Comedy explainer scripts for faceless YouTube videos.** One AI character teaches a real topic, the other AI gets it hilariously wrong, and by the end the viewer actually understands it.
+An automated studio for **Funny AI Teaching**: original, faceless, vertical comedy videos where two robots, Professor Circuit and Lil Byte, teach one AI idea at a time. It researches topics, plans a 30-day calendar, writes and fact-checks scripts, storyboards, voices, renders and quality-checks each video, then schedules it on YouTube Shorts and Instagram Reels through their official APIs, and reads the analytics back.
 
-Type a topic and get a ready-to-produce video plan:
+A person stays in charge: by default every video waits for approval, any failed quality gate blocks publishing, and a kill switch stops everything.
 
-| Tab | What you get |
-|---|---|
-| **Script** | A 5-second hook, then scene-by-scene dialogue between the teacher AI and the student AI, with delivery notes for text-to-speech, plus key takeaways |
-| **Production** | Character sheets (personality, voice, look), and for every scene the on-screen visual, text overlay, sound effects and a copy-ready image/video-generator prompt |
-| **YouTube** | 5 title options (with character counts), description, tags, thumbnail text and image prompt, pinned comment |
-| **Shorts** | A stand-alone 30–45 second vertical cut |
-
-Downloads: **voiceover .txt** (for a TTS tool or teleprompter), **captions .srt** (timed from each scene's length) and the **full .json**. Your last 10 scripts are kept in the browser.
-
-![Script view](docs/screenshots/script.png)
-![Production view](docs/screenshots/production.png)
+> **Status.** The full pipeline runs end to end with demo AI and fake platforms, and produces real 1080×1920 videos. Live Anthropic, YouTube and Instagram calls are implemented and contract-tested against fakes, **but have not been run against the real services yet.** See `docs/PROVIDERS.md` and `docs/BACKLOG.md` (P0).
 
 ## Quick start
-
 ```bash
-cd funny-ai-teaching-ai
 npm install
-npm run demo     # http://localhost:4100, sample script, no API key needed
-npm test
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='choose-a-long-one' npm run demo
+# open http://localhost:4100 → Overview → Research topics → Plan calendar → Run production step
+npm test        # all suites, ~2 min (includes a real render)
 ```
+Needs Node 22.5+, FFmpeg, espeak-ng, Chromium (`CHROMIUM_PATH`) and the Inter font. Configuration: `.env.example`.
 
-For real scripts, copy `.env.example` to `.env`, set `ANTHROPIC_API_KEY`, then `npm start`.
+## What's inside
+| | |
+|---|---|
+| Dashboard (`/admin`) | Overview and emergency controls, calendar, episodes with video preview, gates and history, backlog, agents, costs, logs, assets, accounts, settings |
+| Script studio (`/studio`) | The original one-off comedy script writer, now behind login |
+| Pipeline | IDEA → RESEARCHED → SCRIPTED → FACT_CHECKED → STORYBOARDED → ASSETS_READY → RENDERED → QA_PASSED → APPROVED → SCHEDULED → PUBLISHED → VERIFIED → ANALYZED |
+| Outputs per episode | master, YouTube Short, Instagram Reel, clean version, SRT/VTT, cover, thumbnail, script (JSON + Markdown), manifest, production report |
 
-## Options
-
-- **Length:** Short (60s), Standard (3 min), Deep dive (8 min)
-- **Audience:** kids, beginners, intermediate, advanced
-- **Humor style:** silly, deadpan, chaotic, wholesome, sarcastic
-- **Characters:** defaults are *Professor Circuit* (overconfident teacher bot) and *Lil Byte* (literal-minded student bot); rename them to make the channel yours
-- **Notes:** running gags, points to cover, a call to action
-
-## How it works
-
-`POST /api/generate` sends your choices to Claude (`claude-opus-5-5` by default; override with `ANTHROPIC_MODEL`) with a JSON schema for structured output, so every script comes back in the same shape. The writing rules require the teaching to be correct (every misunderstanding gets corrected), TTS-friendly lines, consistent character visuals, and brand-safe, family-friendly content. If the model declines a request, a fallback model retries it (server-side fallbacks). Without an API key the app returns a sample script so everything can be tried.
-
-| Setting | Default | Meaning |
-|---|---|---|
-| `ANTHROPIC_API_KEY` | none | Turns on live AI scripts |
-| `ANTHROPIC_MODEL` | `claude-opus-5-5` | Model to use |
-| `MOCK` | `0` | `1` forces demo mode |
-| `PORT` | `4100` | Web port |
-| `GEN_PER_IP_HOUR` | `20` | Live generations per visitor per hour |
-
-## Deploy
-
-Docker: `docker build -t funny-ai . && docker run -p 4100:4100 --env-file .env funny-ai`
-
-Render: `render.yaml` in this folder (root directory `funny-ai-teaching-ai`); set `ANTHROPIC_API_KEY` in the dashboard.
-
-## What it doesn't do (yet)
-
-It writes the video; it doesn't render it. Generating voices, images and the final edit is up to your tools of choice (the prompts, voiceover file and captions are made to drop into them).
+## Documentation
+[PRD](docs/PRD.md) · [Architecture](docs/ARCHITECTURE.md) · [Agents](docs/AGENTS.md) · [API](docs/API.md) · [Data schemas](docs/DATA-SCHEMAS.md) · [Prompt registry](docs/PROMPTS.md) · [Brand](docs/BRAND.md) · [Content policy](docs/CONTENT-POLICY.md) · [Security](docs/SECURITY.md) · [Deployment](docs/DEPLOYMENT.md) · [Testing](docs/TESTING.md) · [Runbooks](docs/RUNBOOKS.md) · [Cost model](docs/COST-MODEL.md) · [Providers](docs/PROVIDERS.md) · [Traceability](docs/RTM.md) · [Backlog](docs/BACKLOG.md) · [ADRs](docs/adr/)

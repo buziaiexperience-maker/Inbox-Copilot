@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-export const MODEL = () => process.env.ANTHROPIC_MODEL || 'claude-opus-5-5';
+export const MODEL = () => process.env.MODEL_CREATIVE || process.env.ANTHROPIC_MODEL || 'claude-opus-5-5';
 
 export const LENGTHS = {
   short: { label: 'Short (60s)', seconds: 60, scenes: '3 to 4' },
@@ -120,7 +120,7 @@ export async function generateScript(request) {
   } catch {
     throw Object.assign(new Error('The AI returned an unreadable script. Please try again.'), { status: 502 });
   }
-  return { script: normalize(data, request), mode: 'live', model: msg.model };
+  return { script: normalize(data, request), mode: 'live', model: msg.model, usage: msg.usage };
 }
 
 /** Make sure every field the page relies on exists, whatever came back. */

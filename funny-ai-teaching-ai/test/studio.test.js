@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRequest, normalize, mockScript, SCRIPT_SCHEMA, userPrompt } from '../src/script.js';
-import { toVoiceover, toSrt } from '../public/exports.js';
+import { parseRequest, normalize, mockScript, SCRIPT_SCHEMA, userPrompt } from '../src/studio.js';
+import { toVoiceover, toSrt } from '../public/studio/exports.js';
 
 test('parseRequest requires a topic and falls back to safe defaults', () => {
   assert.throws(() => parseRequest({ topic: '   ' }), /topic/);
