@@ -253,8 +253,8 @@ function mockStoryboard(script) {
   const layoutFor = {
     hook: (sc) => ({ layout: 'character_moment', headline: sc.on_screen_text, character: 'both', character_pose: 'facepalm', camera: 'slow_zoom_in', sfx: 'boing' }),
     problem: (sc) => ({ layout: 'chat', headline: sc.on_screen_text, chat: [{ from: 'human', text: 'Quick question about AI…' }, { from: 'ai', text: s.misconception }], character: 'student', character_pose: 'glitching', sfx: 'glitch', transition: 'glitch' }),
-    explanation: (sc) => ({ layout: 'steps', headline: sc.on_screen_text, cells: s.points.map((p, i) => ({ icon: ['search', 'brain', 'bolt'][i % 3], label: `Step ${i + 1}`, detail: p.split(' ').slice(0, 8).join(' ') })), character: 'teacher', character_pose: 'explaining', camera: 'slow_zoom_in', transition: 'slide_left', sfx: 'pop' }),
-    analogy: (sc) => ({ layout: 'split_compare', headline: sc.on_screen_text, compare: { left_title: 'What you think', left_points: [s.misconception.split(' ').slice(0, 8).join(' ')], right_title: 'What it is', right_points: [s.analogy.split(' ').slice(0, 10).join(' ')] }, transition: 'slide_up', sfx: 'ding' }),
+    explanation: (sc) => ({ layout: 'steps', headline: sc.on_screen_text, cells: s.points.map((p, i) => ({ icon: ['search', 'brain', 'bolt'][i % 3], label: `Step ${i + 1}`, detail: brief(p, 10) })), character: 'teacher', character_pose: 'explaining', camera: 'slow_zoom_in', transition: 'slide_left', sfx: 'pop' }),
+    analogy: (sc) => ({ layout: 'split_compare', headline: sc.on_screen_text, compare: { left_title: 'What you think', left_points: [brief(s.misconception, 12)], right_title: 'What it is', right_points: [brief(s.analogy, 12)] }, transition: 'slide_up', sfx: 'ding' }),
     payoff: () => ({ layout: 'big_stat', headline: 'Remember', stat: s.stat, camera: 'slow_zoom_out', transition: 'fade', sfx: 'whoosh' }),
     cta: (sc) => ({ layout: 'title_card', headline: sc.on_screen_text, subline: 'Funny AI Teaching', character: 'both', character_pose: 'excited', sfx: 'pop' })
   };
@@ -338,4 +338,10 @@ export async function executiveBrief(ctx, { status }) {
   return data;
 }
 
+/** Shorten card text at a phrase boundary, never mid-thought without an ellipsis. */
+function brief(text, maxWords) {
+  const clause = String(text).split(/[,.;:\u2014]/)[0].trim();
+  const words = clause.split(/\s+/);
+  return words.length <= maxWords ? clause : `${words.slice(0, maxWords).join(' ')}\u2026`;
+}
 export { seedFor };
