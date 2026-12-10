@@ -1,5 +1,7 @@
 // HTTP API + static UI. Exported as createApp() so tests can drive it without a port.
 import express from 'express';
+import compression from 'compression';
+import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ROOT, config, aiAvailable } from './config.js';
@@ -23,6 +25,7 @@ import { slaQueue, slaStats, markResponded, checkSlas, CHANNELS, BUCKETS } from 
 import { handleEmailEvent, verifySvix, sendingHealth, domainHealth, resumeSending, pauseSending, effectiveDailyCap, verifyContact, verifyStaleContacts, checkCircuit } from './deliverability.js';
 import { qualityReport, qualityScore, markClosed, reopenBusiness } from './dataquality.js';
 import { setupStatus } from './golive.js';
+import { today } from './today.js';
 import { LOST_REASONS, DIMENSIONS, calibration, attribution, lostReasons, stageFlow, modelStatus, trainModel } from './revenue.js';
 
 const ROLES = ['viewer', 'rep', 'manager', 'admin'];
@@ -40,6 +43,7 @@ export function createApp() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   // Keep the raw body for webhook signature checks.
+  app.use(compression());
   app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if (req.url.startsWith('/webhooks/')) req.rawBody = buf.toString('utf8'); } }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
   app.use((req, res, next) => {
@@ -127,9 +131,24 @@ export function createApp() {
   });
   app.post('/api/auth/logout', (_q, res) => { res.set('Set-Cookie', 'sab=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ ok: true }); });
 
-  app.use(express.static(path.join(ROOT, 'public'), { index: 'index.html' }));
-  app.use('/vendor/leaflet', express.static(path.join(ROOT, 'node_modules', 'leaflet', 'dist')));
-  app.use('/vendor/leaflet.heat', express.static(path.join(ROOT, 'node_modules', 'leaflet.heat', 'dist')));
+  // Static files: index.html is never cached and points at content-hashed app.js/styles.css URLs,
+  // which can then be cached for a year; vendor files (fixed versions) for a week.
+  const pub = path.join(ROOT, 'public');
+  const version = (f) => crypto.createHash('sha1').update(fs.readFileSync(path.join(pub, f))).digest('hex').slice(0, 10);
+  const indexHtml = fs.readFileSync(path.join(pub, 'index.html'), 'utf8')
+    .replace('href="/styles.css"', `href="/styles.css?v=${version('styles.css')}"`)
+    .replace('src="/app.js"', `src="/app.js?v=${version('app.js')}"`);
+  const sendIndex = (_q, res) => res.set('Cache-Control', 'no-cache').type('html').send(indexHtml);
+  app.get(['/', '/index.html'], sendIndex);
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && req.query.v && /\.(js|css)$/.test(req.path)) res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    else if (req.path.startsWith('/vendor/')) res.set('Cache-Control', 'public, max-age=604800');
+    else if (/\.(js|css|html)$/.test(req.path)) res.set('Cache-Control', 'no-cache');
+    next();
+  });
+  app.use(express.static(pub, { index: false, cacheControl: false }));
+  app.use('/vendor/leaflet', express.static(path.join(ROOT, 'node_modules', 'leaflet', 'dist'), { cacheControl: false }));
+  app.use('/vendor/leaflet.heat', express.static(path.join(ROOT, 'node_modules', 'leaflet.heat', 'dist'), { cacheControl: false }));
 
   // Everything under /api below requires a session.
   app.use('/api', (req, res, next) => {
@@ -373,6 +392,7 @@ export function createApp() {
     res.json(getSettings()[g]);
   }));
   app.get('/api/setup', mgr, (_q, res) => res.json(setupStatus()));
+  app.get('/api/today', (req, res) => res.json(today(req.user, { scope: req.query.scope === 'team' ? 'team' : 'mine' })));
   // Live connectivity check from this server to each data provider.
   app.post('/api/providers/test', mgr, h(async (_q, res) => {
     const osm = config.osmEnabled ? await (await import('./providers/osm.js')).ping() : [];

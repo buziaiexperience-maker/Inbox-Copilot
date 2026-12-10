@@ -174,6 +174,8 @@ export async function seedDemo() {
     insert('costs', { category: 'ai', amount: 6.2, note: 'AI model usage (demo)', is_demo: 1, at: new Date(Date.now() - d * 7 * DAY).toISOString() });
   }
   simulateDemoDelivery();
+  // Synthetic history: meeting-prep tasks for meetings long past count as done.
+  run(`UPDATE tasks SET done_at = due_at WHERE done_at IS NULL AND due_at < ? AND lead_id IN (SELECT id FROM leads WHERE is_demo = 1)`, new Date(Date.now() - 2 * DAY).toISOString());
   run('DELETE FROM notifications');
   invalidateLearning();
   rescoreAll();

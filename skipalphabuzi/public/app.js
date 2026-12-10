@@ -23,6 +23,7 @@ const ICON = {
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   rocket: '<path d="M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2M9 13l2 2M14 4c3 0 6 3 6 6 0 3-4 7-8 9l-7-7c2-4 6-8 9-8z"/><circle cx="15" cy="9" r="1.5"/>',
@@ -110,14 +111,16 @@ function columnChart(points, { h = 150, key = 'discovered' } = {}) {
 }
 
 // ---------- shell ----------
+// Sidebar, grouped by how often each page is used: daily work first, reports, then setup.
 const ROUTES = [
-  ['dashboard', 'Dashboard', 'dash'], ['speed', 'Speed to lead', 'clock'], ['prospects', 'Prospects', 'users'], ['pipeline', 'Pipeline', 'kanban'], ['revenue', 'Revenue', 'dollar'], ['map', 'Geo intelligence', 'map'],
-  ['outreach', 'Outreach', 'mail'], ['health', 'Deliverability', 'shield'], ['targeting', 'Territories & ICPs', 'target'], ['agents', 'AI agents', 'bot'], ['setup', 'Go live', 'rocket'], ['settings', 'Settings', 'gear']
+  ['today', 'Today', 'inbox', 'Work'], ['prospects', 'Prospects', 'users', 'Work'], ['pipeline', 'Pipeline', 'kanban', 'Work'], ['outreach', 'Outreach', 'mail', 'Work'], ['speed', 'Speed to lead', 'clock', 'Work'],
+  ['dashboard', 'Dashboard', 'dash', 'Insights'], ['revenue', 'Revenue', 'dollar', 'Insights'], ['map', 'Geo intelligence', 'map', 'Insights'],
+  ['targeting', 'Territories & ICPs', 'target', 'Setup'], ['health', 'Deliverability', 'shield', 'Setup'], ['agents', 'AI agents', 'bot', 'Setup'], ['setup', 'Go live', 'rocket', 'Setup'], ['settings', 'Settings', 'gear', 'Setup']
 ];
 function renderShell() {
   $('#app').innerHTML = `<div class="shell">
     <aside class="side" id="side"><div class="brand"><div class="logo">S</div>SkipAlphaBuzi</div>
-      <nav class="nav">${ROUTES.map(([k, l, i]) => `<a href="#/${k}" data-r="${k}">${icon(i)}${l}</a>`).join('')}</nav>
+      <nav class="nav">${['Work', 'Insights', 'Setup'].map((g) => `<div class="nav-group">${g}</div>${ROUTES.filter((r) => r[3] === g).map(([k, l, i]) => `<a href="#/${k}" data-r="${k}">${icon(i)}<span class="grow">${l}</span>${k === 'today' ? '<span class="nav-count" id="todaycount" hidden></span>' : ''}</a>`).join('')}`).join('')}</nav>
       <div class="foot">${state.meta.ai ? `AI: ${esc(state.meta.model)}` : 'AI: rules mode (no API key)'}<br>Signed in as ${esc(state.me.email)} · ${esc(state.me.role)}<br><a href="#" id="logout">Sign out</a></div></aside>
     <div class="main"><div class="top">
       <button class="icon-btn burger" id="burger" aria-label="Menu">${icon('menu')}</button>
@@ -141,7 +144,11 @@ function renderShell() {
   renderAssistant();
   loadNotifs();
 }
+async function refreshTodayCount() {
+  try { const t = await api('/api/today'); const el = $('#todaycount'); if (el) { el.hidden = !t.urgent; el.textContent = t.urgent; } } catch { /* ignore */ }
+}
 async function loadNotifs() {
+  refreshTodayCount();
   const n = await api('/api/notifications');
   const unread = n.filter((x) => !x.read).length;
   $('#ncount').hidden = !unread; $('#ncount').textContent = unread;
@@ -151,8 +158,8 @@ async function loadNotifs() {
 
 const VIEWS = {};
 async function route() {
-  const r = (location.hash.replace(/^#\/?/, '').split('?')[0] || 'dashboard');
-  state.route = VIEWS[r] ? r : 'dashboard';
+  const r = (location.hash.replace(/^#\/?/, '').split('?')[0] || 'today');
+  state.route = VIEWS[r] ? r : 'today';
   $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.r === state.route));
   $('#side').classList.remove('on');
   const page = $('#page');
@@ -385,6 +392,43 @@ VIEWS.health = async (page) => {
   const rs = $('#resume'); if (rs) rs.onclick = guard(async () => { if (!confirm('Resume sending? Make sure the cause has been fixed.')) return; await post('/api/deliverability/resume'); toast('Sending resumed'); VIEWS.health(page); });
   const dc = $('#domcheck'); if (dc) dc.onclick = guard(async () => { dc.disabled = true; dc.textContent = 'Checking…'; await post('/api/deliverability/domain-check'); VIEWS.health(page); });
   const va = $('#verifyall'); if (va) va.onclick = guard(async () => { va.disabled = true; va.textContent = 'Verifying…'; const r = await post('/api/data-quality/verify', { limit: 300 }); $('#verifyres').textContent = `Checked ${r.checked}: ${r.valid} verified, ${r.risky} risky, ${r.invalid} invalid, ${r.unknown} couldn't be checked.`; va.textContent = 'Done'; });
+};
+
+// ---------- today ----------
+VIEWS.today = async (page) => {
+  const scope = state.todayScope || 'mine';
+  const d = await api(`/api/today?scope=${scope}`);
+  const hello = (() => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; })();
+  const first = (state.me.name && state.me.name !== 'Admin' ? state.me.name : state.me.email).split(/[ @.]/)[0];
+  const tone = { err: 'var(--bad)', warn: 'var(--warn)', neutral: 'var(--accent)' };
+  const itemActions = (it) => it.actions.map((a) => ({
+    respond: can('rep') ? respondButtons(it.leadId).replace('style="margin-top:8px"', '') : '',
+    meeting: can('rep') ? `<button class="btn sm" data-meet="${it.leadId}">Book meeting</button>` : '',
+    done: can('rep') ? `<button class="btn sm primary" data-done-task="${it.taskId}">Done</button>` : '',
+    review: `<button class="btn sm primary" data-lead="${it.leadId}">Review</button>`,
+    draft: can('rep') ? `<button class="btn sm primary" data-draft="${it.leadId}">Draft outreach</button>` : '',
+    open: `<button class="btn sm" data-lead="${it.leadId}">Open</button>`
+  })[a] || '').join('');
+  page.innerHTML = `<div class="page-head"><div><h1>${hello}, ${esc(first)}</h1><p>${d.total ? `${d.urgent ? `<b>${d.urgent} need you now</b> · ` : ''}${d.total} item${d.total === 1 ? '' : 's'} in total, most important first.` : 'Nothing needs you right now.'}</p></div>
+    ${can('manager') ? `<div class="right seg" id="scopeseg"><button data-s="mine" class="${scope === 'mine' ? 'on' : ''}">My work</button><button data-s="team" class="${scope === 'team' ? 'on' : ''}">Whole team</button></div>` : ''}</div>
+    ${d.alerts.map((a) => `<div class="callout ${a.tone}" style="margin-bottom:12px">${esc(a.text)} ${a.link ? `<a href="${a.link}">Fix →</a>` : ''}</div>`).join('')}
+    ${d.groups.length ? d.groups.map((g) => `<section class="card today-group" style="margin-bottom:14px;border-left:3px solid ${tone[g.tone]}">
+      <header><h2>${esc(g.title)}</h2><span class="nav-count" style="background:${tone[g.tone]}">${g.count}</span><span class="sub">${esc(g.hint)}</span></header>
+      ${g.items.map((it) => `<div class="today-item">
+        <div class="grow" style="min-width:0"><div class="row" style="gap:6px"><a href="#" data-lead="${it.leadId || ''}"><b>${esc(it.name)}</b></a>${demoBadge(it.isDemo)}${it.cls ? clsBadge(it.cls) : ''}${it.due ? clock(it.due) : ''}${it.score != null ? `<span class="tiny muted">score ${it.score}</span>` : ''}</div>
+          <div class="tiny muted" style="margin-top:2px;overflow-wrap:anywhere">${esc(it.detail || '')}${it.at ? ` · ${ago(it.at)}` : ''}</div></div>
+        <div class="row today-actions">${itemActions(it)}</div></div>`).join('')}
+      ${g.count > g.items.length ? `<div class="tiny muted">+${g.count - g.items.length} more</div>` : ''}</section>`).join('')
+    : `<div class="card empty" style="padding:40px"><div style="font-size:28px">✓</div><h2 style="margin:8px 0">You're all caught up</h2><p>New requests, replies and hot leads will show up here.</p>
+        <div class="row" style="justify-content:center;margin-top:12px"><a class="btn" href="#/targeting">Find more prospects</a><a class="btn" href="#/prospects">Browse prospects</a><a class="btn" href="#/dashboard">See the dashboard</a></div></div>`}`;
+  $$('#scopeseg button', page).forEach((b) => (b.onclick = () => { state.todayScope = b.dataset.s; VIEWS.today(page); }));
+  bindLeadLinks(page);
+  bindRespond(page, () => { VIEWS.today(page); refreshTodayCount(); });
+  $$('[data-done-task]', page).forEach((b) => (b.onclick = guard(async () => { await post(`/api/tasks/${b.dataset.doneTask}/done`); toast('Task done'); VIEWS.today(page); refreshTodayCount(); })));
+  $$('[data-draft]', page).forEach((b) => (b.onclick = guard(async (e) => { e.stopPropagation(); b.disabled = true; b.textContent = 'Drafting…'; await post(`/api/leads/${b.dataset.draft}/outreach`, {}); toast('Draft added — approve it under "Drafts to approve"'); VIEWS.today(page); })));
+  $$('[data-meet]', page).forEach((b) => (b.onclick = guard(async () => { const at = prompt('Meeting date/time (YYYY-MM-DD HH:MM)', new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 16).replace('T', ' ')); if (!at) return; await post(`/api/leads/${b.dataset.meet}/meeting`, { at: new Date(at.replace(' ', 'T')).toISOString() }); toast('Meeting booked'); VIEWS.today(page); refreshTodayCount(); })));
+  tickClocks();
+  refreshTodayCount();
 };
 
 // ---------- speed to lead ----------
@@ -653,6 +697,14 @@ VIEWS.pipeline = async (page) => {
 };
 
 // ---------- geo intelligence ----------
+// The map library (~170 KB) is only loaded when the map page is opened.
+let leafletLoading;
+function loadLeaflet() {
+  if (window.L?.heatLayer) return Promise.resolve();
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = '/vendor/leaflet/leaflet.css'; document.head.appendChild(css);
+  const script = (src) => new Promise((ok, fail) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
+  return (leafletLoading ||= script('/vendor/leaflet/leaflet.js').then(() => script('/vendor/leaflet.heat/leaflet-heat.js')));
+}
 VIEWS.map = async (page) => {
   const f = state.filters;
   const g = await api(`/api/geo?${new URLSearchParams(Object.entries({ demo: f.demo, industry: f.mapIndustry || '' }).filter(([, v]) => v))}`);
@@ -672,6 +724,7 @@ VIEWS.map = async (page) => {
       ${g.zipStats.map((z) => `<tr><td>${esc(z.zip)}</td><td class="n">${z.businesses}</td><td class="n">${z.avgScore}</td><td class="n">${z.qualifiedPlus}</td><td class="n">${pct(z.coverage)}</td><td class="n">${pct(z.conversionRate)}</td><td class="n">${pct(z.lowDigitalShare)}</td></tr>`).join('')}</table></div></div></div>`;
   bindDemoSeg(() => VIEWS.map(page));
   $('#mind').onchange = (e) => { f.mapIndustry = e.target.value; VIEWS.map(page); };
+  try { await loadLeaflet(); } catch { leafletLoading = null; }
   if (!window.L) { $('#map').innerHTML = '<div class="empty">Map library failed to load.</div>'; return; }
   const css = getComputedStyle(document.documentElement);
   const color = (c) => css.getPropertyValue(`--${c}`).trim();

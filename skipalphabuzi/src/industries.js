@@ -48,8 +48,9 @@ export const INDUSTRIES = [
 ];
 
 export const INDUSTRY_KEYS = INDUSTRIES.map((i) => i.key);
-export const industryLabel = (k) => INDUSTRIES.find((i) => i.key === k)?.label || k;
-export const subLabel = (ind, sub) => INDUSTRIES.find((i) => i.key === ind)?.subs[sub]?.label || sub;
+// Never return empty: records from imports/webhooks may lack an industry.
+export const industryLabel = (k) => INDUSTRIES.find((i) => i.key === k)?.label || k || 'Other business';
+export const subLabel = (ind, sub) => INDUSTRIES.find((i) => i.key === ind)?.subs?.[sub]?.label || sub || 'Local business';
 
 /** Match a free-text phrase ("healthcare", "construction companies", "dentists") to an industry key. */
 export function matchIndustry(text) {
