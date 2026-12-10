@@ -188,11 +188,40 @@ export function createApp() {
   // ---------- leads ----------
   app.get('/api/leads', h(async (req, res) => {
     const q = req.query;
+    // Filter the full match set first, then page — so text search and counts cover every lead.
     const r = await searchLeads({ industry: q.industry, zip: q.zip, radius_mi: q.radius, classes: q.class ? String(q.class).split(',') : undefined, min_score: q.minScore, stage: q.stage,
-      signal_types: q.signal ? String(q.signal).split(',') : undefined, need_group: q.need, territory_id: q.territory, limit: q.limit || 100, sort: q.sort });
-    if (q.q) { const t = String(q.q).toLowerCase(); r.leads = r.leads.filter((l) => `${l.name} ${l.city} ${l.zip} ${l.industry}`.toLowerCase().includes(t)); r.total = r.leads.length; }
-    if (q.demo === 'exclude') { r.leads = r.leads.filter((l) => !l.is_demo); r.total = r.leads.length; }
+      signal_types: q.signal ? String(q.signal).split(',') : undefined, need_group: q.need, territory_id: q.territory, limit: 20000, max: 20000, sort: q.sort });
+    if (q.q) { const t = String(q.q).toLowerCase(); r.leads = r.leads.filter((l) => `${l.name} ${l.city} ${l.zip} ${l.industry}`.toLowerCase().includes(t)); }
+    if (q.demo === 'exclude') r.leads = r.leads.filter((l) => !l.is_demo);
+    if (q.demo === 'only') r.leads = r.leads.filter((l) => l.is_demo);
+    if (q.owner === 'me') r.leads = r.leads.filter((l) => l.owner_id === req.user.id);
+    r.total = r.leads.length;
+    r.leads = r.leads.slice(0, Math.min(1000, Number(q.limit) || 100));
     res.json(r);
+  }));
+  // Bulk actions from the Prospects list (up to 200 leads; 50 for AI drafts).
+  app.post('/api/leads/bulk', rep, aiLimit, h(async (req, res) => {
+    const { ids = [], action, params = {} } = req.body || {};
+    let list = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter(Boolean))].slice(0, 200);
+    if (!list.length) throw new Error('Select at least one lead');
+    if (!['draft', 'assign', 'stage', 'close'].includes(action)) throw new Error('Unknown bulk action');
+    if (action === 'assign' && ROLES.indexOf(req.user.role) < ROLES.indexOf('manager')) throw Object.assign(new Error('Requires manager role'), { status: 403 });
+    if (action === 'draft') list = list.slice(0, 50);
+    const target = action === 'assign' ? one('SELECT id, email, name FROM users WHERE id = ?', params.userId) : null;
+    if (action === 'assign' && !target) throw new Error('Choose who to assign to');
+    const results = [];
+    for (const id of list) {
+      try {
+        if (!one('SELECT 1 FROM leads WHERE id = ?', id)) throw new Error('Lead not found');
+        if (action === 'draft') { const o = await draftOutreach(id, { actor: req.user.email }); results.push({ id, ok: o.status === 'pending_approval', status: o.status }); continue; }
+        if (action === 'assign') { update('leads', id, { owner_id: target.id }); logActivity(id, 'assigned', `Assigned to ${target.name || target.email} by ${req.user.email}`, req.user.email); }
+        if (action === 'stage') { moveStage(id, params.stage, { actor: req.user.email, reason: params.reason, reasonCode: params.reasonCode, value: params.value }); rescoreLead(id); }
+        if (action === 'close') markClosed(one('SELECT business_id FROM leads WHERE id = ?', id).business_id, String(params.reason || 'Closed').slice(0, 200), req.user.email);
+        results.push({ id, ok: true });
+      } catch (e) { results.push({ id, ok: false, error: e.message }); }
+    }
+    if (action === 'stage') invalidateLearning();
+    res.json({ done: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results });
   }));
   app.get('/api/leads/:id', h((req, res) => {
     const l = one('SELECT * FROM leads WHERE id = ?', req.params.id);

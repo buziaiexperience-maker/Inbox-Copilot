@@ -83,7 +83,8 @@ const respondButtons = (leadId) => `<div class="row" style="margin-top:8px">${Ob
 function bindRespond(root, after) {
   $$('[data-respond]', root).forEach((b) => (b.onclick = guard(async (e) => {
     e.stopPropagation();
-    const note = prompt(`What happened on the ${CHANNEL_LABELS[b.dataset.ch]}? (optional note)`, '');
+    const v = await formDialog({ title: `Log ${CHANNEL_LABELS[b.dataset.ch]}`, fields: [{ name: 'note', label: 'What happened? (optional)', type: 'textarea', rows: 3, placeholder: 'e.g. Left a voicemail; they asked for pricing' }], ok: 'Log response' });
+    const note = v === null ? null : v.note;
     if (note === null) return;
     const r = await post(`/api/leads/${b.dataset.respond}/respond`, { channel: b.dataset.ch, note });
     const sl = r.sla;
@@ -243,6 +244,52 @@ VIEWS.setup = async (page) => {
     <div class="tiny" style="overflow-wrap:anywhere">${esc(i.detail || '')}${i.status !== 'pass' && i.fix ? `<div class="muted">How: ${esc(i.fix)}${i.link ? ` <a href="${i.link}">Open →</a>` : ''}</div>` : ''}</div></div>`).join('')}</div></div>`).join('')}`;
 };
 
+// ---------- in-app dialogs (replace the browser's prompt/confirm boxes) ----------
+/**
+ * fields: [{ name, label, type: text|textarea|number|datetime-local|select, value, required, placeholder, options: [[value, label]], rows, min, step }]
+ * Resolves to the entered values, or null when cancelled (Cancel button or Escape).
+ */
+function formDialog({ title, intro = '', fields = [], ok = 'Save', danger = false }) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.className = 'dlg';
+    const input = (f) => (f.type === 'textarea'
+      ? `<textarea name="${f.name}" rows="${f.rows || 4}" ${f.required ? 'required' : ''} placeholder="${esc(f.placeholder || '')}">${esc(f.value ?? '')}</textarea>`
+      : f.type === 'select'
+        ? `<select name="${f.name}">${f.options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(f.value) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`
+        : `<input type="${f.type || 'text'}" name="${f.name}" value="${esc(f.value ?? '')}" ${f.required ? 'required' : ''} ${f.min != null ? `min="${f.min}"` : ''} ${f.step ? `step="${f.step}"` : ''} placeholder="${esc(f.placeholder || '')}">`);
+    d.innerHTML = `<form method="dialog" class="stack"><h2>${esc(title)}</h2>${intro ? `<p class="tiny muted" style="margin:0">${esc(intro)}</p>` : ''}
+      ${fields.map((f) => `<label class="f">${esc(f.label)}${input(f)}</label>`).join('')}
+      <div class="row"><button class="btn ${danger ? 'danger' : 'primary'}" value="ok">${esc(ok)}</button><button class="btn" value="cancel" formnovalidate>Cancel</button></div></form>`;
+    document.body.appendChild(d);
+    d.addEventListener('close', () => {
+      const vals = Object.fromEntries(new FormData(d.querySelector('form')));
+      const accepted = d.returnValue === 'ok';
+      d.remove();
+      resolve(accepted ? vals : null);
+    });
+    d.showModal();
+    d.querySelector('input, textarea, select')?.focus();
+  });
+}
+const confirmDialog = async (title, intro, ok = 'Confirm', danger = false) => Boolean(await formDialog({ title, intro, ok, danger }));
+const localDateTime = (ms) => { const d = new Date(ms); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+async function askMeeting(name) {
+  const v = await formDialog({ title: `Book a meeting${name ? ` with ${name}` : ''}`, fields: [{ name: 'at', label: 'Date and time', type: 'datetime-local', value: localDateTime(Date.now() + 2 * 864e5), required: true }], ok: 'Book meeting' });
+  return v ? new Date(v.at).toISOString() : null;
+}
+/** null = cancelled; undefined = no value entered. */
+async function askDealValue(current) {
+  const v = await formDialog({ title: 'Close as won', intro: 'The deal value feeds the revenue reports.', fields: [{ name: 'value', label: 'Deal value (USD)', type: 'number', min: 0, step: 'any', value: current || '' }], ok: 'Close as won' });
+  return v ? (v.value === '' ? undefined : Number(v.value)) : null;
+}
+/** Asks the follow-up a stage needs (lost reason / won value). Resolves to request params, or null if cancelled. */
+async function stageParams(stage, name, currentValue) {
+  if (stage === 'lost') { const lost = await askLostReason(name); return lost ? { ...lost } : null; }
+  if (stage === 'won') { const value = await askDealValue(currentValue); return value === null ? null : { value }; }
+  return {};
+}
+
 // ---------- lost-reason dialog ----------
 /** Resolves to { reasonCode, reason } or null if cancelled. */
 function askLostReason(name) {
@@ -325,7 +372,7 @@ VIEWS.revenue = async (page) => {
   $('#flowsel').onchange = (e) => { state.revFlow = e.target.value; VIEWS.revenue(page); };
   $$('#bandseg button').forEach((b) => (b.onclick = () => { state.revBands = b.dataset.b; VIEWS.revenue(page); }));
   const tr = $('#train'); if (tr) tr.onclick = guard(async () => { tr.disabled = true; tr.textContent = 'Training…'; await post('/api/revenue/model/train'); VIEWS.revenue(page); });
-  const ap = $('#applymodel'); if (ap) ap.onclick = guard(async () => { if (!confirm('Replace the scoring weights with the learned ones and re-score every lead?')) return; await post('/api/revenue/model/apply'); toast('Learned weights applied; all leads re-scored'); VIEWS.revenue(page); });
+  const ap = $('#applymodel'); if (ap) ap.onclick = guard(async () => { if (!(await confirmDialog('Apply learned weights?', 'Replace the scoring weights with the learned ones and re-score every lead.', 'Apply weights'))) return; await post('/api/revenue/model/apply'); toast('Learned weights applied; all leads re-scored'); VIEWS.revenue(page); });
 };
 
 // ---------- deliverability helpers ----------
@@ -384,12 +431,12 @@ VIEWS.health = async (page) => {
     $('#issuelist').innerHTML = it.items.length ? `<table><tr><th>Business</th><th class="n">Quality</th><th>Stage</th><th></th></tr>${it.items.map((x) => `<tr><td><a href="#" data-lead="${x.leadId}">${esc(x.name)}</a> ${demoBadge(x.isDemo)}</td><td class="n">${x.score}</td><td class="tiny">${esc(stageLabel(x.stage || ''))}</td>
       <td>${k === 'possibly_closed' && can('rep') ? `<button class="btn sm danger" data-close="${x.businessId}">Mark closed</button>` : k === 'closed' && can('rep') ? `<button class="btn sm" data-reopen="${x.businessId}">Reopen</button>` : ''}</td></tr>`).join('')}</table>${it.count > it.items.length ? `<div class="tiny muted">Showing ${it.items.length} of ${it.count}</div>` : ''}` : '<div class="empty">No records with this issue</div>';
     bindLeadLinks($('#issuelist'));
-    $$('[data-close]', page).forEach((b) => (b.onclick = guard(async () => { const r = prompt('Why do you believe it closed? (e.g. website gone, phone disconnected)'); if (r === null) return; await post(`/api/businesses/${b.dataset.close}/close`, { reason: r || 'Closed' }); toast('Marked closed — outreach blocked'); VIEWS.health(page); })));
+    $$('[data-close]', page).forEach((b) => (b.onclick = guard(async () => { const v = await formDialog({ title: 'Mark business closed', intro: 'Outreach to it will be blocked and queued messages cancelled.', fields: [{ name: 'reason', label: 'Why do you believe it closed?', placeholder: 'e.g. website gone, phone disconnected' }], ok: 'Mark closed', danger: true }); if (v === null) return; const r = v.reason; await post(`/api/businesses/${b.dataset.close}/close`, { reason: r || 'Closed' }); toast('Marked closed — outreach blocked'); VIEWS.health(page); })));
     $$('[data-reopen]', page).forEach((b) => (b.onclick = guard(async () => { await post(`/api/businesses/${b.dataset.reopen}/reopen`); toast('Reopened'); VIEWS.health(page); })));
   };
   $$('[data-issue]', page).forEach((b) => (b.onclick = () => showIssue(b.dataset.issue)));
   const first = issueOrder.find((k) => q.issues[k]?.count); if (first) showIssue(first);
-  const rs = $('#resume'); if (rs) rs.onclick = guard(async () => { if (!confirm('Resume sending? Make sure the cause has been fixed.')) return; await post('/api/deliverability/resume'); toast('Sending resumed'); VIEWS.health(page); });
+  const rs = $('#resume'); if (rs) rs.onclick = guard(async () => { if (!(await confirmDialog('Resume sending?', 'Make sure the cause has been fixed first.', 'Resume sending'))) return; await post('/api/deliverability/resume'); toast('Sending resumed'); VIEWS.health(page); });
   const dc = $('#domcheck'); if (dc) dc.onclick = guard(async () => { dc.disabled = true; dc.textContent = 'Checking…'; await post('/api/deliverability/domain-check'); VIEWS.health(page); });
   const va = $('#verifyall'); if (va) va.onclick = guard(async () => { va.disabled = true; va.textContent = 'Verifying…'; const r = await post('/api/data-quality/verify', { limit: 300 }); $('#verifyres').textContent = `Checked ${r.checked}: ${r.valid} verified, ${r.risky} risky, ${r.invalid} invalid, ${r.unknown} couldn't be checked.`; va.textContent = 'Done'; });
 };
@@ -426,7 +473,7 @@ VIEWS.today = async (page) => {
   bindRespond(page, () => { VIEWS.today(page); refreshTodayCount(); });
   $$('[data-done-task]', page).forEach((b) => (b.onclick = guard(async () => { await post(`/api/tasks/${b.dataset.doneTask}/done`); toast('Task done'); VIEWS.today(page); refreshTodayCount(); })));
   $$('[data-draft]', page).forEach((b) => (b.onclick = guard(async (e) => { e.stopPropagation(); b.disabled = true; b.textContent = 'Drafting…'; await post(`/api/leads/${b.dataset.draft}/outreach`, {}); toast('Draft added — approve it under "Drafts to approve"'); VIEWS.today(page); })));
-  $$('[data-meet]', page).forEach((b) => (b.onclick = guard(async () => { const at = prompt('Meeting date/time (YYYY-MM-DD HH:MM)', new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 16).replace('T', ' ')); if (!at) return; await post(`/api/leads/${b.dataset.meet}/meeting`, { at: new Date(at.replace(' ', 'T')).toISOString() }); toast('Meeting booked'); VIEWS.today(page); refreshTodayCount(); })));
+  $$('[data-meet]', page).forEach((b) => (b.onclick = guard(async () => { const at = await askMeeting(); if (!at) return; await post(`/api/leads/${b.dataset.meet}/meeting`, { at }); toast('Meeting booked'); VIEWS.today(page); refreshTodayCount(); })));
   tickClocks();
   refreshTodayCount();
 };
@@ -473,12 +520,19 @@ VIEWS.speed = async (page) => {
 
 // ---------- prospects ----------
 VIEWS.prospects = async (page) => {
-  const q = state.prospectQuery ||= {};
-  const params = new URLSearchParams(Object.entries({ ...q, demo: state.filters.demo }).filter(([, v]) => v !== '' && v != null)).toString();
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem('sab-views') || '[]'); } catch { /* storage unavailable */ }
+  if (!state.prospectQuery) { try { state.prospectQuery = JSON.parse(localStorage.getItem('sab-last-view') || '{}'); } catch { state.prospectQuery = {}; } }
+  const q = state.prospectQuery;
+  const sel = state.prospectSel ||= new Set();
+  const params = new URLSearchParams(Object.entries({ ...q, demo: state.filters.demo, limit: state.prospectLimit || 100 }).filter(([, v]) => v !== '' && v != null)).toString();
   const r = await api(`/api/leads?${params}`);
   const needs = [['', 'Any signal'], ['outdated_website', 'Outdated / weak website'], ['ai_automation', 'May benefit from AI automation'], ['recently_opened', 'Recently opened']];
+  const visible = new Set(r.leads.map((l) => l.id));
+  for (const id of [...sel]) if (!visible.has(id)) sel.delete(id);
   page.innerHTML = `${demoBanner(r.leads.some((l) => l.is_demo))}
     <div class="page-head"><div><h1>Prospects</h1><p>${fmt(r.total)} matching ${r.center ? `within ${r.center.radius_mi} mi of ${esc(r.center.zip)}` : 'in your database'} · sorted by ${q.sort === 'distance' ? 'distance' : 'score'}</p></div><div class="right row">${demoFilter()}</div></div>
+    ${saved.length ? `<div class="chips" style="margin-bottom:10px"><span class="tiny muted">Saved views:</span>${saved.map((v, i) => `<span class="chip ${JSON.stringify(v.query) === JSON.stringify(q) ? 'on' : ''}"><a href="#" data-view="${i}">${esc(v.name)}</a> <a href="#" data-unview="${i}" aria-label="Remove ${esc(v.name)}" title="Remove">×</a></span>`).join('')}</div>` : ''}
     <div class="card" style="margin-bottom:14px"><form id="pf" class="form-grid">
       <label class="f">Search<input type="text" name="q" value="${esc(q.q || '')}" placeholder="Name, city…"></label>
       <label class="f">Industry<select name="industry">${industryOpts(q.industry)}</select></label>
@@ -487,15 +541,66 @@ VIEWS.prospects = async (page) => {
       <label class="f">Classification<select name="class"><option value="">All</option><option value="hot,warm" ${q.class === 'hot,warm' ? 'selected' : ''}>Hot + warm</option>${['hot', 'warm', 'cold', 'low'].map((c) => `<option ${q.class === c ? 'selected' : ''} value="${c}">${c}</option>`).join('')}</select></label>
       <label class="f">Signal<select name="need">${needs.map(([v, l]) => `<option value="${v}" ${q.need === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Stage<select name="stage"><option value="">Any stage</option>${state.meta.stages.map((s) => `<option value="${s.key}" ${q.stage === s.key ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
+      <label class="f">Owner<select name="owner"><option value="">Anyone</option><option value="me" ${q.owner === 'me' ? 'selected' : ''}>Assigned to me</option></select></label>
       <label class="f">Min score<input type="number" name="minScore" min="0" max="100" value="${esc(q.minScore || '')}"></label>
       <label class="f">Sort<select name="sort"><option value="">Score</option><option value="distance" ${q.sort === 'distance' ? 'selected' : ''}>Distance</option></select></label>
-      <div class="row" style="align-self:end"><button class="btn primary">Apply</button><button type="button" class="btn ghost" id="pclear">Clear</button>${can('rep') ? '<button type="button" class="btn" id="pdisc" title="Search data providers for new businesses in this area">Discover new here</button>' : ''}</div></form></div>
-    <div class="card"><div class="tbl-wrap"><table><tr><th>Score</th><th>Business</th><th>Industry</th><th>Location</th><th>Top signals</th><th>Stage</th><th>Next best action</th></tr>
-      ${r.leads.map((l) => `<tr class="click" data-lead="${l.id}"><td>${scoreRing(l.score, l.class)}</td><td><b>${esc(l.name)}</b> ${demoBadge(l.is_demo)}${closedBadge(l)}<div>${clsBadge(l.class)}</div></td><td>${esc(l.industry)}</td>
+      <div class="row" style="align-self:end;grid-column:1 / -1"><button class="btn primary">Apply</button><button type="button" class="btn ghost" id="pclear">Clear</button><button type="button" class="btn" id="psave">Save view</button>${can('rep') ? '<button type="button" class="btn" id="pdisc" title="Search data providers for new businesses in this area">Discover new here</button>' : ''}</div></form></div>
+    <div class="bulkbar card" id="bulkbar" ${sel.size ? '' : 'hidden'}><b id="selcount">${sel.size} selected</b>
+      ${can('rep') ? '<button class="btn sm primary" data-bulk="draft">Draft outreach</button><button class="btn sm" data-bulk="stage">Move to stage</button>' : ''}
+      ${can('manager') ? '<button class="btn sm" data-bulk="assign">Assign to…</button>' : ''}
+      ${can('rep') ? '<button class="btn sm danger" data-bulk="close">Mark closed</button>' : ''}
+      <button class="btn sm ghost" id="selclear">Clear selection</button></div>
+    <div class="card"><div class="tbl-wrap"><table><tr>${can('rep') ? `<th style="width:30px"><input type="checkbox" id="selall" aria-label="Select all shown" ${r.leads.length && r.leads.every((l) => sel.has(l.id)) ? 'checked' : ''}></th>` : ''}<th>Score</th><th>Business</th><th>Industry</th><th>Location</th><th>Top signals</th><th>Stage</th><th>Next best action</th></tr>
+      ${r.leads.map((l) => `<tr class="click" data-lead="${l.id}">${can('rep') ? `<td><input type="checkbox" class="selrow" data-id="${l.id}" aria-label="Select ${esc(l.name)}" ${sel.has(l.id) ? 'checked' : ''}></td>` : ''}<td>${scoreRing(l.score, l.class)}</td><td><b>${esc(l.name)}</b> ${demoBadge(l.is_demo)}${closedBadge(l)}<div>${clsBadge(l.class)}</div></td><td>${esc(l.industry)}</td>
         <td>${esc(l.city || '')} ${esc(l.zip || '')}${l.distance_mi != null ? `<div class="tiny muted">${l.distance_mi} mi</div>` : ''}</td>
-        <td class="tiny">${l.signals.map((s) => `<div>${esc(s)}</div>`).join('') || '<span class="muted">—</span>'}</td><td class="tiny">${esc(stageLabel(l.stage))}</td><td class="tiny">${esc(l.next_action || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No prospects match. Try a wider radius or run discovery.</td></tr>'}</table></div></div>`;
-  $('#pf').onsubmit = (e) => { e.preventDefault(); state.prospectQuery = Object.fromEntries(new FormData(e.target)); VIEWS.prospects(page); };
-  $('#pclear').onclick = () => { state.prospectQuery = {}; VIEWS.prospects(page); };
+        <td class="tiny">${l.signals.map((s) => `<div>${esc(s)}</div>`).join('') || '<span class="muted">—</span>'}</td><td class="tiny">${esc(stageLabel(l.stage))}</td><td class="tiny">${esc(l.next_action || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No prospects match. Try a wider radius or run discovery.</td></tr>'}</table></div>
+      ${r.total > r.leads.length ? `<div class="row" style="justify-content:center;margin-top:12px"><span class="tiny muted">Showing ${r.leads.length} of ${fmt(r.total)}</span><button class="btn sm" id="pmore">Show ${Math.min(100, r.total - r.leads.length)} more</button></div>` : ''}</div>`;
+  const remember = () => { try { localStorage.setItem('sab-last-view', JSON.stringify(state.prospectQuery)); } catch { /* ignore */ } };
+  const rerender = () => VIEWS.prospects(page);
+  $('#pf').onsubmit = (e) => { e.preventDefault(); state.prospectQuery = Object.fromEntries(new FormData(e.target)); state.prospectLimit = 100; remember(); rerender(); };
+  $('#pclear').onclick = () => { state.prospectQuery = {}; state.prospectLimit = 100; remember(); rerender(); };
+  $('#psave').onclick = guard(async () => {
+    const v = await formDialog({ title: 'Save this view', intro: 'Saved views are kept in this browser.', fields: [{ name: 'name', label: 'Name', required: true, placeholder: 'e.g. Hot dental leads near HQ' }], ok: 'Save view' });
+    if (!v) return;
+    const cur = Object.fromEntries(new FormData($('#pf')));
+    saved = [...saved.filter((x) => x.name !== v.name), { name: v.name, query: cur }];
+    try { localStorage.setItem('sab-views', JSON.stringify(saved)); } catch { return toast('Could not save in this browser'); }
+    state.prospectQuery = cur; remember(); toast('View saved'); rerender();
+  });
+  $$('[data-view]', page).forEach((a) => (a.onclick = (e) => { e.preventDefault(); state.prospectQuery = { ...saved[a.dataset.view].query }; state.prospectLimit = 100; remember(); rerender(); }));
+  $$('[data-unview]', page).forEach((a) => (a.onclick = (e) => { e.preventDefault(); saved.splice(Number(a.dataset.unview), 1); try { localStorage.setItem('sab-views', JSON.stringify(saved)); } catch { /* ignore */ } rerender(); }));
+  const more = $('#pmore'); if (more) more.onclick = () => { state.prospectLimit = (state.prospectLimit || 100) + 100; rerender(); };
+  const updateBar = () => { $('#bulkbar').hidden = !sel.size; $('#selcount').textContent = `${sel.size} selected`; };
+  $$('.selrow', page).forEach((c) => {
+    c.addEventListener('click', (e) => e.stopPropagation());
+    c.onchange = () => { const id = Number(c.dataset.id); if (c.checked) sel.add(id); else sel.delete(id); updateBar(); };
+  });
+  const all = $('#selall'); if (all) all.onchange = () => { $$('.selrow', page).forEach((c) => { c.checked = all.checked; const id = Number(c.dataset.id); if (all.checked) sel.add(id); else sel.delete(id); }); updateBar(); };
+  const sc = $('#selclear'); if (sc) sc.onclick = () => { sel.clear(); rerender(); };
+  $$('[data-bulk]', page).forEach((b) => (b.onclick = guard(async () => {
+    const action = b.dataset.bulk; const n = sel.size; let params = {};
+    if (action === 'draft' && !(await confirmDialog(`Draft outreach for ${n} lead${n === 1 ? '' : 's'}?`, `Personalized drafts go to the approval queue — nothing is sent.${n > 50 ? ' Up to 50 at a time.' : ''}`, 'Create drafts'))) return;
+    if (action === 'assign') {
+      const team = await api('/api/team');
+      const v = await formDialog({ title: `Assign ${n} lead${n === 1 ? '' : 's'}`, fields: [{ name: 'userId', label: 'Assign to', type: 'select', options: team.map((u) => [u.id, `${u.name || u.email} (${u.role})`]) }], ok: 'Assign' });
+      if (!v) return; params = { userId: Number(v.userId) };
+    }
+    if (action === 'stage') {
+      const v = await formDialog({ title: `Move ${n} lead${n === 1 ? '' : 's'}`, fields: [{ name: 'stage', label: 'Move to', type: 'select', options: state.meta.stages.map((s) => [s.key, s.label]) }], ok: 'Continue' });
+      if (!v) return;
+      const extra = await stageParams(v.stage, `${n} lead${n === 1 ? '' : 's'}`);
+      if (!extra) return; params = { stage: v.stage, ...extra };
+    }
+    if (action === 'close') {
+      const v = await formDialog({ title: `Mark ${n} business${n === 1 ? '' : 'es'} closed`, intro: 'Outreach to them will be blocked and queued messages cancelled.', fields: [{ name: 'reason', label: 'Why?', placeholder: 'e.g. confirmed closed' }], ok: 'Mark closed', danger: true });
+      if (!v) return; params = { reason: v.reason || 'Closed' };
+    }
+    b.disabled = true;
+    const res = await post('/api/leads/bulk', { ids: [...sel], action, params });
+    const firstErr = res.results.find((x) => !x.ok);
+    toast(`${res.done} done${res.failed ? ` · ${res.failed} skipped${firstErr?.error ? ` (e.g. ${firstErr.error})` : firstErr?.status ? ` (${firstErr.status})` : ''}` : ''}`, 6000);
+    sel.clear(); rerender();
+  })));
   const disc = $('#pdisc');
   if (disc) disc.onclick = guard(async () => {
     const fd = Object.fromEntries(new FormData($('#pf')));
@@ -503,9 +608,9 @@ VIEWS.prospects = async (page) => {
     disc.disabled = true; disc.textContent = 'Discovering…';
     const res = await post('/api/discover', { zip: fd.zip, radius_mi: Number(fd.radius), industries: fd.industry ? [fd.industry] : [], target: 25 });
     toast(`Checked ${res.found} listings: ${res.new} new, ${res.duplicates} already known${res.errors.length ? ` · ${res.errors.join('; ')}` : ''}`, 6000);
-    state.prospectQuery = { ...fd }; VIEWS.prospects(page);
+    state.prospectQuery = { ...fd }; remember(); rerender();
   });
-  bindDemoSeg(() => VIEWS.prospects(page));
+  bindDemoSeg(rerender);
   bindLeadLinks(page);
 };
 
@@ -564,23 +669,23 @@ async function openLead(id) {
   </div>`;
   $('#dclose').onclick = closeDrawer;
   $$('[data-verify]', dr).forEach((bt) => (bt.onclick = guard(async () => { bt.disabled = true; const r = await post(`/api/contacts/${bt.dataset.verify}/verify`); toast(`${VERIFY[r.status][1]}: ${r.reason}`, 5000); openLead(id); })));
-  const cbz = $('#dclosebiz'); if (cbz) cbz.onclick = guard(async () => { const r = prompt('Why do you believe it closed?'); if (r === null) return; await post(`/api/businesses/${b.id}/close`, { reason: r || 'Closed' }); toast('Marked closed — outreach blocked'); openLead(id); refreshBehind(); });
+  const cbz = $('#dclosebiz'); if (cbz) cbz.onclick = guard(async () => { const v = await formDialog({ title: 'Mark business closed', intro: 'Outreach to it will be blocked and queued messages cancelled.', fields: [{ name: 'reason', label: 'Why do you believe it closed?', placeholder: 'e.g. website gone, phone disconnected' }], ok: 'Mark closed', danger: true }); if (v === null) return; const r = v.reason; await post(`/api/businesses/${b.id}/close`, { reason: r || 'Closed' }); toast('Marked closed — outreach blocked'); openLead(id); refreshBehind(); });
   const rob = $('#dreopen'); if (rob) rob.onclick = guard(async () => { await post(`/api/businesses/${b.id}/reopen`); toast('Marked active'); openLead(id); });
   const reopen = () => openLead(id);
   const st = $('#dstage');
   st.onchange = guard(async () => {
     const stage = st.value; let lost = {}, value;
     if (stage === 'lost') { lost = await askLostReason(b.name); if (!lost) { st.value = l.stage; return; } }
-    if (stage === 'won') { value = prompt('Deal value (USD)?', l.value || ''); }
+    if (stage === 'won') { value = await askDealValue(l.value); if (value === null) { st.value = l.stage; return; } }
     await post(`/api/leads/${id}/stage`, { stage, ...lost, value: value ? Number(value) : undefined }); toast(`Moved to ${stageLabel(stage)}`); reopen(); refreshBehind();
   });
   bindRespond(dr, () => { reopen(); refreshBehind(); });
   tickClocks();
   const dv = $('#dvalue'); if (dv) dv.onchange = guard(async () => { await api(`/api/leads/${id}`, { method: 'PATCH', body: { value: Number(dv.value) } }); toast('Value saved'); });
   const dd = $('#ddraft'); if (dd) dd.onclick = guard(async () => { dd.disabled = true; dd.textContent = 'Drafting…'; await post(`/api/leads/${id}/outreach`, {}); toast('Draft added to the approval queue'); reopen(); });
-  const dm = $('#dmeet'); if (dm) dm.onclick = guard(async () => { const at = prompt('Meeting date/time (YYYY-MM-DD HH:MM)', new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 16).replace('T', ' ')); if (!at) return; await post(`/api/leads/${id}/meeting`, { at: new Date(at.replace(' ', 'T')).toISOString() }); toast('Meeting booked'); reopen(); refreshBehind(); });
+  const dm = $('#dmeet'); if (dm) dm.onclick = guard(async () => { const at = await askMeeting(); if (!at) return; await post(`/api/leads/${id}/meeting`, { at }); toast('Meeting booked'); reopen(); refreshBehind(); });
   const de = $('#denrich'); if (de) de.onclick = guard(async () => { de.disabled = true; await post(`/api/leads/${id}/enrich`); toast('Re-enriched and re-scored'); reopen(); });
-  const dt = $('#dtask'); if (dt) dt.onclick = guard(async () => { const t = prompt('Task'); if (!t) return; await post(`/api/leads/${id}/tasks`, { title: t, due_at: new Date(Date.now() + 864e5).toISOString() }); reopen(); });
+  const dt = $('#dtask'); if (dt) dt.onclick = guard(async () => { const v = await formDialog({ title: 'Add a task', fields: [{ name: 'title', label: 'Task', required: true, placeholder: 'e.g. Send pricing' }, { name: 'due', label: 'Due', type: 'datetime-local', value: localDateTime(Date.now() + 864e5), required: true }], ok: 'Add task' }); if (!v) return; await post(`/api/leads/${id}/tasks`, { title: v.title, due_at: new Date(v.due).toISOString() }); reopen(); });
   $$('[data-done]', dr).forEach((b) => (b.onclick = guard(async () => { await post(`/api/tasks/${b.dataset.done}/done`); reopen(); })));
   const as = $('#daddsig'); if (as) as.onclick = () => {
     $('#sigform').innerHTML = `<form class="form-grid" id="sf" style="margin-bottom:12px"><label class="f">Type<select name="type">${Object.entries(state.meta.signalTypes).map(([k, v]) => `<option value="${k}">${esc(v.label)} (${esc(state.meta.signalCategories[v.category])})</option>`).join('')}</select></label>
@@ -625,11 +730,11 @@ function bindOutreachActions(root, after) {
     $$('[data-act]', card).forEach((b) => (b.onclick = guard(async () => {
       const act = b.dataset.act;
       if (act === 'save') { await api(`/api/outreach/${id}`, { method: 'PATCH', body: { subject: $('.o-subj', card).value, body: $('.o-body', card).value } }); toast('Saved; compliance re-checked'); }
-      if (act === 'approve') { if (!confirm('Approve and send this message? It will be sent (or queued for manual send) only after this confirmation.')) return; const o = await post(`/api/outreach/${id}/approve`); toast(o.is_demo ? 'Approved — demo record, send simulated' : o.status === 'sent' ? 'Sent' : 'Approved — send it from your mailbox, then mark sent'); }
-      if (act === 'reject') { await post(`/api/outreach/${id}/reject`, { reason: prompt('Reason (optional)') || '' }); toast('Rejected'); }
+      if (act === 'approve') { if (!(await confirmDialog('Approve this message?', 'It is sent (or queued for you to send manually) only after you confirm.', 'Approve'))) return; const o = await post(`/api/outreach/${id}/approve`); toast(o.is_demo ? 'Approved — demo record, send simulated' : o.status === 'sent' ? 'Sent' : 'Approved — send it from your mailbox, then mark sent'); }
+      if (act === 'reject') { const v = await formDialog({ title: 'Reject draft', fields: [{ name: 'reason', label: 'Reason (optional)', placeholder: 'e.g. wrong angle for this business' }], ok: 'Reject', danger: true }); if (!v) return; await post(`/api/outreach/${id}/reject`, { reason: v.reason || '' }); toast('Rejected'); }
       if (act === 'recheck') { await post(`/api/outreach/${id}/recheck`); }
       if (act === 'sent') { await post(`/api/outreach/${id}/sent`); toast('Marked as sent'); }
-      if (act === 'reply') { const t = prompt('Paste the reply text'); if (!t) return; const r = await post(`/api/outreach/${id}/response`, { text: t }); toast(`Reply classified: ${r.classification}`); }
+      if (act === 'reply') { const v = await formDialog({ title: 'Log their reply', intro: 'Paste the reply — it is sorted automatically (interested, not interested, unsubscribe…).', fields: [{ name: 'text', label: 'Reply text', type: 'textarea', rows: 6, required: true }], ok: 'Log reply' }); if (!v) return; const t = v.text; const r = await post(`/api/outreach/${id}/response`, { text: t }); toast(`Reply classified: ${r.classification}`); }
       after();
     })));
   });
@@ -657,7 +762,7 @@ VIEWS.outreach = async (page) => {
   const ro = $('#runout'); if (ro) ro.onclick = guard(async () => { ro.disabled = true; const r = await post('/api/agents/outreach/run', { limit: 5 }); toast(`${r.items} drafts added for approval`); state.outreachTab = 'pending_approval'; VIEWS.outreach(page); });
   const rf = $('#runfu'); if (rf) rf.onclick = guard(async () => { const r = await post('/api/agents/follow_up/run'); toast(`${r.followUpsDrafted} follow-ups drafted · ${r.stalled} stalled deals flagged`); VIEWS.outreach(page); });
   const sf = $('#supf'); if (sf) sf.onsubmit = guard(async (e) => { e.preventDefault(); await post('/api/suppression', Object.fromEntries(new FormData(sf))); toast('Suppressed'); VIEWS.outreach(page); });
-  const ff = $('#forgetf'); if (ff) ff.onsubmit = guard(async (e) => { e.preventDefault(); if (!confirm('Permanently delete stored contact data for this email and suppress it?')) return; const r = await post('/api/privacy/forget', Object.fromEntries(new FormData(ff))); toast(`Deleted ${r.deletedContacts} contact record(s)`); VIEWS.outreach(page); });
+  const ff = $('#forgetf'); if (ff) ff.onsubmit = guard(async (e) => { e.preventDefault(); if (!(await confirmDialog('Erase contact data?', 'Permanently delete stored contact data for this email and suppress it. This cannot be undone.', 'Erase', true))) return; const r = await post('/api/privacy/forget', Object.fromEntries(new FormData(ff))); toast(`Deleted ${r.deletedContacts} contact record(s)`); VIEWS.outreach(page); });
   const cf = $('#campf'); if (cf) cf.onsubmit = guard(async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(cf)); await post('/api/campaigns', { name: f.name, offer: f.offer, variants: [f.a, f.b].filter(Boolean).map((cta) => ({ cta })) }); toast('Campaign created'); VIEWS.outreach(page); });
 };
 
@@ -665,14 +770,14 @@ VIEWS.outreach = async (page) => {
 VIEWS.pipeline = async (page) => {
   const d = await api(`/api/pipeline?demo=${state.filters.demo === 'exclude' ? 'exclude' : ''}`);
   page.innerHTML = `${demoBanner(d.columns.some((c) => c.items.some((i) => i.is_demo)))}
-    <div class="page-head"><div><h1>Sales pipeline</h1><p>Drag cards between stages. Verified events move leads automatically; manual moves pin a lead until you clear it.</p></div>
+    <div class="page-head"><div><h1>Sales pipeline</h1><p>Drag cards between stages, or use <b>Move to…</b> on a card (works on phones). Verified events move leads automatically; manual moves pin a lead until you clear it.</p></div>
       <div class="right row"><div class="card kpi" style="padding:8px 14px"><div class="label">Open pipeline</div><div class="value" style="font-size:18px">${money(d.forecast.openValue)}</div></div>
       <div class="card kpi" style="padding:8px 14px"><div class="label">Weighted forecast</div><div class="value" style="font-size:18px">${money(d.forecast.weightedValue)}</div></div>${demoFilter()}</div></div>
     <div class="kanban">${d.columns.map((c) => `<div class="col" data-stage="${c.key}"><header><b class="tiny">${esc(c.label)}</b><span class="cnt">${c.count}</span><span class="val">${c.value ? money(c.value) : ''}</span></header>
       <div class="cards">${c.items.map((i) => `<div class="kcard ${i.stalled ? 'stalled' : ''}" draggable="${can('rep')}" data-id="${i.id}" data-lead="${i.id}">
         <div class="row"><div class="nm grow">${esc(i.name)}</div>${scoreRing(i.score, i.class)}</div>
         <div class="row" style="margin:4px 0">${clsBadge(i.class)}${demoBadge(i.is_demo)}${i.sla_due ? clock(i.sla_due) : ''}${i.stalled ? '<span class="badge" style="color:var(--warn)">⚠ Stalled</span>' : ''}${i.stage_locked ? '<span class="badge neutral">📌</span>' : ''}</div>
-        <div class="meta">${esc(i.industry)} · ${esc(i.city || i.zip || '')}${i.value ? ` · ${money(i.value)}` : ''}</div><div class="meta" style="margin-top:4px">${esc((i.next_action || '').slice(0, 90))}</div></div>`).join('')}
+        <div class="meta">${esc(i.industry)} · ${esc(i.city || i.zip || '')}${i.value ? ` · ${money(i.value)}` : ''}</div><div class="meta" style="margin-top:4px">${esc((i.next_action || '').slice(0, 90))}</div>${can('rep') ? `<button class="btn sm ghost kmove" data-move="${i.id}" data-name="${esc(i.name)}" data-stage="${i.stage}" data-value="${i.value || ''}">Move to…</button>` : ''}</div>`).join('')}
         ${c.count > c.items.length ? `<div class="tiny muted" style="text-align:center">+${c.count - c.items.length} more · use Prospects filter</div>` : ''}</div></div>`).join('')}</div>`;
   bindDemoSeg(() => VIEWS.pipeline(page));
   let dragId = null;
@@ -680,6 +785,17 @@ VIEWS.pipeline = async (page) => {
     k.addEventListener('dragstart', (e) => { dragId = k.dataset.id; k.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
     k.addEventListener('dragend', () => k.classList.remove('dragging'));
     k.addEventListener('click', () => openLead(k.dataset.id));
+  });
+  $$('.kmove', page).forEach((b) => {
+    b.addEventListener('click', guard(async (e) => {
+      e.stopPropagation();
+      const v = await formDialog({ title: `Move ${b.dataset.name}`, fields: [{ name: 'stage', label: 'Move to', type: 'select', value: b.dataset.stage, options: state.meta.stages.map((x) => [x.key, x.label]) }], ok: 'Continue' });
+      if (!v || v.stage === b.dataset.stage) return;
+      const extra = await stageParams(v.stage, b.dataset.name, Number(b.dataset.value) || undefined);
+      if (!extra) return;
+      await post(`/api/leads/${b.dataset.move}/stage`, { stage: v.stage, ...extra });
+      toast(`Moved to ${stageLabel(v.stage)}`); VIEWS.pipeline(page);
+    }));
   });
   $$('.col', page).forEach((col) => {
     col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('drop'); });
@@ -689,7 +805,7 @@ VIEWS.pipeline = async (page) => {
       if (!dragId) return;
       const stage = col.dataset.stage; let lost = {}, value;
       if (stage === 'lost') { lost = await askLostReason($(`.kcard[data-id="${dragId}"] .nm`, page)?.textContent || 'this deal'); if (!lost) return; }
-      if (stage === 'won') { value = prompt('Deal value (USD)?'); }
+      if (stage === 'won') { value = await askDealValue(); if (value === null) return; }
       await post(`/api/leads/${dragId}/stage`, { stage, ...lost, value: value ? Number(value) : undefined });
       toast(`Moved to ${stageLabel(stage)}`); VIEWS.pipeline(page);
     }));
@@ -779,8 +895,8 @@ VIEWS.targeting = async (page) => {
         <div class="row" style="align-self:end"><button class="btn primary">Save ICP</button></div></form></details>` : ''}</div>
   </div>`;
   $$('[data-run]', page).forEach((b) => (b.onclick = guard(async () => { b.disabled = true; b.textContent = 'Running…'; const r = await post(`/api/territories/${b.dataset.run}/discover`); const x = r.results?.[0] || {}; toast(x.error ? x.error : `Found ${x.found}, ${x.new} new (${x.qualifiedNew} above quality threshold), ${x.duplicates} duplicates merged${x.errors?.length ? ` · ${x.errors.join('; ')}` : ''}`, 7000); VIEWS.targeting(page); })));
-  $$('[data-del]', page).forEach((b) => (b.onclick = guard(async () => { if (!confirm('Delete this territory? Leads are kept.')) return; await api(`/api/territories/${b.dataset.del}`, { method: 'DELETE' }); VIEWS.targeting(page); })));
-  $$('[data-delicp]', page).forEach((b) => (b.onclick = guard(async () => { if (!confirm('Delete this ICP? Leads will be re-scored.')) return; await api(`/api/icps/${b.dataset.delicp}`, { method: 'DELETE' }); VIEWS.targeting(page); })));
+  $$('[data-del]', page).forEach((b) => (b.onclick = guard(async () => { if (!(await confirmDialog('Delete this territory?', 'The leads it found are kept.', 'Delete', true))) return; await api(`/api/territories/${b.dataset.del}`, { method: 'DELETE' }); VIEWS.targeting(page); })));
+  $$('[data-delicp]', page).forEach((b) => (b.onclick = guard(async () => { if (!(await confirmDialog('Delete this ideal customer profile?', 'All leads will be re-scored.', 'Delete', true))) return; await api(`/api/icps/${b.dataset.delicp}`, { method: 'DELETE' }); VIEWS.targeting(page); })));
   const multi = (form, name) => $$(`[name=${name}] option:checked`, form).map((o) => o.value);
   const tf = $('#tf'); if (tf) tf.onsubmit = guard(async (e) => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(tf));

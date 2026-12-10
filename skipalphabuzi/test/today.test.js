@@ -110,3 +110,42 @@ test('static assets: versioned URLs cached for a year, index never cached, respo
   assert.equal((await fetch(`${base}/app.js`)).headers.get('cache-control'), 'no-cache', 'unversioned URL is revalidated');
   assert.match((await fetch(`${base}/vendor/leaflet/leaflet.js`)).headers.get('cache-control'), /max-age=604800/);
 });
+
+// ---------- Prospects: search over all leads, paging, bulk actions ----------
+const loginAs = async (email, password) => (await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }) })).headers.get('set-cookie').split(';')[0];
+const postJ = (p, body, cookie) => fetch(base + p, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+test('prospect search covers every lead, not just the first page; paging reports the true total', async () => {
+  for (let i = 0; i < 130; i++) insert('leads', { business_id: insert('businesses', { name: `Filler ${i}`, norm_name: `filler${i}`, lat: 35.7, lng: -78.6, zip: '27610' }), score: 90 });
+  insert('leads', { business_id: insert('businesses', { name: 'Needle Plumbing', norm_name: 'needleplumbing', lat: 35.7, lng: -78.6, zip: '27610' }), score: 1 });
+  const cookie = await loginAs('boss@acme.test', 'boss-password-123');
+  const found = await (await fetch(`${base}/api/leads?q=needle`, { headers: { cookie } })).json();
+  assert.equal(found.total, 1, 'lowest-scored lead is still found by name');
+  const page1 = await (await fetch(`${base}/api/leads?limit=100`, { headers: { cookie } })).json();
+  assert.equal(page1.leads.length, 100);
+  assert.ok(page1.total > 130);
+  const page2 = await (await fetch(`${base}/api/leads?limit=200`, { headers: { cookie } })).json();
+  assert.equal(page2.leads.length, 200 > page1.total ? page1.total : 200);
+});
+
+test('bulk actions: assign (managers only), move stage (lost needs a reason), mark closed, draft', async () => {
+  const ids = Array.from({ length: 3 }, (_, i) => insert('leads', { business_id: insert('businesses', { name: `Bulk ${i}`, norm_name: `bulk${i}`, lat: 35.7, lng: -78.6, zip: '27610' }), stage: 'qualified', score: 50 }));
+  const rep = await loginAs('a@acme.test', 'rep-password-1');
+  assert.equal((await postJ('/api/leads/bulk', { ids, action: 'assign', params: { userId: repA.id } }, rep)).status, 403);
+  const boss = await loginAs('boss@acme.test', 'boss-password-123');
+  let r = await (await postJ('/api/leads/bulk', { ids, action: 'assign', params: { userId: repA.id } }, boss)).json();
+  assert.equal(r.done, 3);
+  assert.equal(one('SELECT COUNT(*) n FROM leads WHERE owner_id = ? AND id IN (?, ?, ?)', repA.id, ...ids).n, 3);
+  r = await (await postJ('/api/leads/bulk', { ids, action: 'stage', params: { stage: 'lost' } }, rep)).json();
+  assert.equal(r.failed, 3, 'lost without a reason is refused per lead');
+  r = await (await postJ('/api/leads/bulk', { ids: ids.slice(0, 2), action: 'stage', params: { stage: 'lost', reasonCode: 'timing' } }, rep)).json();
+  assert.equal(r.done, 2);
+  assert.equal(one('SELECT lost_reason_code FROM leads WHERE id = ?', ids[0]).lost_reason_code, 'timing');
+  r = await (await postJ('/api/leads/bulk', { ids: [ids[2]], action: 'close', params: { reason: 'confirmed closed' } }, rep)).json();
+  assert.equal(r.done, 1);
+  assert.equal(one('SELECT b.status FROM leads l JOIN businesses b ON b.id = l.business_id WHERE l.id = ?', ids[2]).status, 'closed');
+  r = await (await postJ('/api/leads/bulk', { ids: [ids[2]], action: 'draft' }, rep)).json();
+  assert.equal(r.done, 0, 'closed business cannot get a draft');
+  assert.equal((await postJ('/api/leads/bulk', { ids: [], action: 'draft' }, rep)).status, 400);
+  assert.equal((await postJ('/api/leads/bulk', { ids, action: 'delete' }, rep)).status, 400);
+});

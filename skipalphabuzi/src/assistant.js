@@ -42,12 +42,12 @@ export async function searchLeads(p = {}) {
     params.push(...types, since);
   }
   if (!p.include_suppressed) w.push('l.suppressed = 0');
-  let rows = all(`SELECT l.id, l.score, l.class, l.stage, l.next_action, l.is_demo, l.value, b.name, b.status, b.status_reason, b.industry, b.subindustry, b.city, b.zip, b.lat, b.lng, b.website,
+  let rows = all(`SELECT l.id, l.score, l.class, l.stage, l.next_action, l.is_demo, l.value, l.owner_id, b.name, b.status, b.status_reason, b.industry, b.subindustry, b.city, b.zip, b.lat, b.lng, b.website,
       (SELECT group_concat(s.title, ' | ') FROM signals s WHERE s.business_id = b.id ORDER BY s.observed_at DESC) AS signals
     FROM leads l JOIN businesses b ON b.id = l.business_id WHERE ${w.join(' AND ')}`, ...params);
   if (center) rows = rows.map((r) => ({ ...r, distance_mi: r.lat != null ? Math.round(haversineMi(center, r) * 10) / 10 : null })).filter((r) => r.distance_mi != null && r.distance_mi <= radius);
   rows.sort(p.sort === 'distance' && center ? (a, b) => a.distance_mi - b.distance_mi : (a, b) => b.score - a.score);
-  const limit = Math.min(200, Number(p.limit) || 25);
+  const limit = Math.min(p.max || 200, Number(p.limit) || 25);
   return { total: rows.length, center: center ? { zip: center.zip, lat: center.lat, lng: center.lng, radius_mi: radius } : null,
     leads: rows.slice(0, limit).map(({ lat, lng, signals, ...r }) => ({ ...r, industry: industryLabel(r.industry), signals: (signals || '').split(' | ').filter(Boolean).slice(0, 3) })) };
 }
