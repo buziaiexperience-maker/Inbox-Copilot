@@ -1,0 +1,40 @@
+REPLY CLASSIFIER (rules engine): 27/40 correct on product classes (68%); 18/40 on the richer intent taxonomy
+  "Please don't call me again." -> got positive, expected negative (negative)
+  "Don't email me, I'm not interested." -> got negative, expected unsubscribe (unsubscribe)
+  "STOP" -> got neutral, expected unsubscribe (unsubscribe)
+  "I'll pass this along to our office manager, Dana, who handles vendors." -> got negative, expected neutral (referral)
+  "You should talk to my business partner, she makes these decisions." -> got positive, expected neutral (referral)
+  "We don't have budget for this right now." -> got neutral, expected negative (objection_budget)
+  "We tried AI tools before and it didn't work for us." -> got neutral, expected negative (objection)
+  "Interesting. What would the next step be?" -> got neutral, expected positive (positive)
+  "I don't have time to talk." -> got positive, expected negative (negative)
+  "We are interested but not right now, maybe in spring." -> got positive, expected neutral (objection_timing)
+  "no" -> got neutral, expected negative (negative)
+  "What's the price difference between the basic and full package?" -> got neutral, expected positive (pricing_question)
+  "Lose my number." -> got neutral, expected unsubscribe (unsubscribe)
+Opt-out/decline replies classified POSITIVE (harmful): 2
+  "Please don't call me again."
+  "I don't have time to talk."
+Unsubscribe requests not recognised: 3/6
+  "Don't email me, I'm not interested." -> negative
+  "STOP" -> neutral
+  "Lose my number." -> neutral
+
+INDUSTRY CLASSIFIER: 18/25 correct (72%)
+  {"name":"Yellow Cab Taxi Co"} -> financial/accounting (name/description keywords (AI inference)), expected smb_other
+  {"name":"Bright Marketing Agency"} -> financial/insurance (name/description keywords (AI inference)), expected smb_other
+  {"name":"Serenity Massage Therapy"} -> healthcare/therapy (name/description keywords (AI inference)), expected beauty
+  {"name":"Lakeside Medical Spa"} -> healthcare/medical_practice (name/description keywords (AI inference)), expected beauty
+  {"name":"Shoals Taxidermy"} -> real_estate/property_mgmt (name/description keywords (AI inference)), expected smb_other
+  {"name":"Electric Avenue Hair Salon"} -> construction/trades (name/description keywords (AI inference)), expected beauty
+  {"name":"Homes for Pets Animal Rescue"} -> real_estate/brokerage (name/description keywords (AI inference)), expected smb_other
+
+DEDUPE DOMAIN KEY (businesses sharing these keys are merged into ONE record):
+  https://www.facebook.com/joesplumbing -> facebook.com
+  https://facebook.com/smilebrightdental -> facebook.com
+  https://www.instagram.com/a_salon -> instagram.com
+  https://sites.google.com/view/acme -> sites.google.com
+  https://linktr.ee/bakery -> linktr.ee
+  https://www.sportclips.com/nc/raleigh-north -> sportclips.com
+  https://www.sportclips.com/nc/garner -> sportclips.com
+  normName("The Plumbing Co.") = "plumbing"; normName("Plumbing") = "plumbing"

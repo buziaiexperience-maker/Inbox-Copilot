@@ -1,0 +1,17 @@
+# Proposed CI gate. To activate, copy to .github/workflows/skipalphabuzi-ci.yml at the repository root.
+name: skipalphabuzi-ci
+on:
+  push: { paths: ['skipalphabuzi/**'] }
+  pull_request: { paths: ['skipalphabuzi/**'] }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: skipalphabuzi } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm, cache-dependency-path: skipalphabuzi/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - run: npm audit --audit-level=high
+      - run: node --no-warnings qa-audit/scripts/rbac-probe.js | tee rbac.txt && grep -q "VIEWER mutations that succeeded (2xx/3xx): 2" rbac.txt

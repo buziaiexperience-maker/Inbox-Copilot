@@ -1,0 +1,32 @@
+seeded 100000 leads in 1308 ms; db 62.1 MB; rss 82 MB
+/api/leads?limit=100               status 200  median    554 ms       31 KB
+/api/leads?limit=100&q=Biz%2099    status 200  median    560 ms       32 KB
+/api/pipeline                      status 200  median    732 ms      103 KB
+/api/dashboard                     status 200  median   1063 ms       12 KB
+/api/today                         status 200  median    159 ms        3 KB
+/api/geo                           status 200  median    854 ms    20520 KB
+/api/revenue                       status 200  median    942 ms        2 KB
+/api/sla/queue                     status 200  median      2 ms        0 KB
+/api/data-quality                  status 200  median   1067 ms       10 KB
+/api/export/leads.csv              status 200  median   1151 ms    15907 KB
+burst /api/leads?limit=50    {"total":100,"wallMs":"51224","p50":"9394","p95":"18236","rps":"2.0"}
+node:internal/deps/undici/undici:15456
+      Error.captureStackTrace(err);
+            ^
+
+TypeError: fetch failed
+    at node:internal/deps/undici/undici:15456:13
+    at async time (file:///home/user/Inbox-Copilot/skipalphabuzi/qa-audit/scripts/scale-test.js:34:68)
+    at async file:///home/user/Inbox-Copilot/skipalphabuzi/qa-audit/scripts/scale-test.js:44:108
+    at async Promise.all (index 7)
+    at async burst (file:///home/user/Inbox-Copilot/skipalphabuzi/qa-audit/scripts/scale-test.js:44:3)
+    at async file:///home/user/Inbox-Copilot/skipalphabuzi/qa-audit/scripts/scale-test.js:49:60 {
+  [cause]: Error: read ECONNRESET
+      at TCP.onStreamRead (node:internal/stream_base_commons:216:20) {
+    errno: -104,
+    code: 'ECONNRESET',
+    syscall: 'read'
+  }
+}
+
+Node.js v22.23.5

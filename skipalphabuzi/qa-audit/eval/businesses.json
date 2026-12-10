@@ -1,0 +1,170 @@
+[
+[
+{
+"name": "Smile Bright Family Dentistry"
+},
+"healthcare"
+],
+[
+{
+"name": "Triangle Home Care Services"
+},
+"healthcare"
+],
+[
+{
+"name": "Raleigh Urgent Care"
+},
+"healthcare"
+],
+[
+{
+"name": "Oak City Chiropractic"
+},
+"healthcare"
+],
+[
+{
+"name": "Capital Realty Group"
+},
+"real_estate"
+],
+[
+{
+"name": "Wake Property Management"
+},
+"real_estate"
+],
+[
+{
+"name": "Garner Roofing & Gutters"
+},
+"construction"
+],
+[
+{
+"name": "Bob's Plumbing"
+},
+"construction"
+],
+[
+{
+"name": "Precision HVAC"
+},
+"construction"
+],
+[
+{
+"name": "Smith & Jones CPA"
+},
+"financial"
+],
+[
+{
+"name": "State Farm Insurance - Jane Doe Agency"
+},
+"financial"
+],
+[
+{
+"name": "Yellow Cab Taxi Co"
+},
+"smb_other"
+],
+[
+{
+"name": "Bright Marketing Agency"
+},
+"smb_other"
+],
+[
+{
+"name": "Serenity Massage Therapy"
+},
+"beauty"
+],
+[
+{
+"name": "Lakeside Medical Spa"
+},
+"beauty"
+],
+[
+{
+"name": "Noah's Bagels"
+},
+[
+"hospitality",
+"smb_other"
+]
+],
+[
+{
+"name": "Shoals Taxidermy"
+},
+"smb_other"
+],
+[
+{
+"name": "Electric Avenue Hair Salon"
+},
+"beauty"
+],
+[
+{
+"name": "Homes for Pets Animal Rescue"
+},
+"smb_other"
+],
+[
+{
+"name": "Main Street Bakery",
+"osmTags": {
+"shop": "bakery"
+}
+},
+[
+"hospitality",
+"retail"
+]
+],
+[
+{
+"name": "Dr. Lee",
+"osmTags": {
+"amenity": "dentist"
+}
+},
+"healthcare"
+],
+[
+{
+"name": "Acme",
+"googleTypes": [
+"plumber"
+]
+},
+"construction"
+],
+[
+{
+"name": "Acme",
+"naics": "621210"
+},
+"healthcare"
+],
+[
+{
+"name": "Acme",
+"naics": "236118"
+},
+"construction"
+],
+[
+{
+"name": "Acme",
+"naics": "524210"
+},
+"financial"
+]
+]

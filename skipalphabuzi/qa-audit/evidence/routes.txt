@@ -1,0 +1,94 @@
+54 get /healthz , (_q, r) => r.json({ ok: true }));
+55 get /api/public/info , (_q, r) => r.json({ demo: config.demo, demoLogin: config.demo && !config.adminPassword ? { email: config.adminEmail, password: 'demo' 
+65 post /api/public/inbound/:form , cors, publicLimit, h(async (req, res) => res.json(await submitInbound(req.params.form, req.body || {}, { referrer: req.get('
+66 post /api/public/chat , cors, publicLimit, h(async (req, res) => res.json(await chatTurn(req.body || {}))));
+67 post /api/public/estimate , cors, publicLimit, h(async (req, res) => res.json(priceEstimate(req.body || {}))));
+68 get /embed.js , (_q, res) => res.type('application/javascript').sendFile(path.join(ROOT, 'public', 'embed.js')));
+69 get /l/:industry/:zip , h(async (req, res) => res.type('html').send(landingPage(await landingContent(req.params.industry, req.params.zip)))));
+71 get /u/:lead/:contact/:token , (req, res) => res.type('html').send(page('Unsubscribe', `<h1>Unsubscribe</h1><p>Click below to stop all further emails from ${
+73 post /u/:lead/:contact/:token , (req, res) => {
+80 post /webhooks/signals , apiKey, h(async (req, res) => {
+94 post /webhooks/email-reply , apiKey, h(async (req, res) => {
+103 post /webhooks/email-events , h(async (req, res) => {
+111 post /webhooks/booking , apiKey, h(async (req, res) => {
+120 post /api/auth/login , loginLimit, (req, res) => {
+132 post /api/auth/logout , (_q, res) => { res.set('Set-Cookie', 'sab=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); res.json({ ok: true }); });
+142:  app.get(['/', '/index.html'], sendIndex);
+172 get /api/me , (req, res) => res.json(req.user));
+173 get /api/meta , (_q, res) => res.json({
+182 get /api/dashboard , (req, res) => res.json(dashboard(req.query)));
+183 get /api/geo , (req, res) => res.json(geoIntel(req.query)));
+184 get /api/activity , (req, res) => res.json(activityFeed(Math.min(100, Number(req.query.limit) || 30))));
+185 get /api/insights , (_q, res) => res.json({ insights: insights(), ab: abResults() }));
+186 get /api/report/weekly , (_q, res) => res.json(weeklyReport()));
+189 get /api/leads , h(async (req, res) => {
+203 post /api/leads/bulk , rep, aiLimit, h(async (req, res) => {
+226 get /api/leads/:id , h((req, res) => {
+244 patch /api/leads/:id , rep, h((req, res) => {
+249 post /api/leads/:id/stage , rep, h((req, res) => { const { stage, reason, reasonCode, value } = req.body || {}; const l = moveStage(Number(req.params.id), s
+250 post /api/leads/:id/rescore , rep, h((req, res) => res.json(rescoreLead(Number(req.params.id)))));
+251 post /api/leads/:id/enrich , rep, h(async (req, res) => { const l = one('SELECT business_id FROM leads WHERE id = ?', req.params.id); await enrichBusiness(l
+252 post /api/leads/:id/outreach , rep, aiLimit, h(async (req, res) => res.json(await draftOutreach(Number(req.params.id), { campaignId: req.body?.campaignId ||
+253 post /api/leads/:id/meeting , rep, h((req, res) => res.json(bookMeeting(Number(req.params.id), { at: req.body?.at || now(), actor: req.user.email }))));
+254 post /api/leads/:id/signals , rep, h((req, res) => {
+262 post /api/leads/:id/contacts , rep, h((req, res) => {
+270 post /api/leads/:id/tasks , rep, h((req, res) => res.json({ id: insert('tasks', { lead_id: Number(req.params.id), owner_id: req.user.id, title: String(req.b
+271 post /api/tasks/:id/done , rep, h((req, res) => { update('tasks', req.params.id, { done_at: now() }); res.json({ ok: true }); }));
+272 get /api/tasks , (req, res) => res.json(all(`SELECT t.*, b.name FROM tasks t LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN businesses b ON b.id = l.busine
+275 get /api/pipeline , (req, res) => {
+292 get /api/outreach , (req, res) => {
+297 patch /api/outreach/:id , rep, h((req, res) => res.json(editOutreach(Number(req.params.id), req.body || {}))));
+298 post /api/outreach/:id/approve , h(async (req, res) => {
+303 post /api/outreach/:id/reject , rep, h((req, res) => { rejectOutreach(Number(req.params.id), req.user, req.body?.reason); res.json({ ok: true }); }));
+304 post /api/outreach/:id/sent , rep, h((req, res) => res.json(markSent(Number(req.params.id), { actor: req.user.email, providerRef: 'manual' }))));
+305 post /api/outreach/:id/response , rep, h(async (req, res) => res.json(await recordResponse(Number(req.params.id), String(req.body?.text || ''), { actor: req
+306 post /api/outreach/:id/recheck , rep, h((req, res) => { const o = one('SELECT * FROM outreach WHERE id = ?', req.params.id); const c = complianceCheck(o); u
+307 get /api/suppression , (_q, res) => res.json({ count: one('SELECT COUNT(*) n FROM suppression').n, recent: all('SELECT substr(email_hash,1,10) AS ref, reaso
+308 post /api/suppression , rep, h((req, res) => { if (!isEmail(req.body?.email)) throw new Error('Valid email required'); suppress(req.body.email, req.body.rea
+309 post /api/privacy/forget , mgr, h((req, res) => {
+316 get /api/campaigns , (_q, res) => res.json(all('SELECT * FROM campaigns ORDER BY id DESC').map((c) => ({ ...c, steps: J(c.steps, []), variants: J(c.variants
+317 post /api/campaigns , mgr, h((req, res) => {
+322 get /api/ab , (_q, res) => res.json(abResults()));
+325 get /api/territories , (_q, res) => res.json(all('SELECT * FROM territories ORDER BY id').map((t) => ({ ...t, zips: J(t.zips, []), polygon: J(t.polygon, nul
+326 post /api/territories , mgr, h(async (req, res) => {
+335 delete /api/territories/:id , mgr, h((req, res) => { run('UPDATE leads SET territory_id = NULL WHERE territory_id = ?', req.params.id); run('DELETE FROM ter
+336 post /api/territories/:id/discover , rep, h(async (req, res) => {
+341 post /api/discover , rep, h(async (req, res) => {
+348 get /api/icps , (_q, res) => res.json(all('SELECT * FROM icps ORDER BY id').map((i) => ({ ...i, industries: J(i.industries, []), needs: J(i.needs, []) }))))
+349 post /api/icps , mgr, h((req, res) => {
+358 delete /api/icps/:id , mgr, h((req, res) => { run('UPDATE leads SET icp_id = NULL WHERE icp_id = ?', req.params.id); run('DELETE FROM icps WHERE id = ?', re
+361 post /api/import/leads , mgr, h(async (req, res) => {
+375 get /api/export/leads.csv , mgr, (req, res) => {
+384 get /api/agents , (_q, res) => res.json({ agents: agentPerformance(), recent: all('SELECT id, agent, trigger, items, status, error, started_at, ms FROM agen
+385 post /api/agents/:name/run , rep, aiLimit, h(async (req, res) => res.json(await runAgent(req.params.name, `manual:${req.user.email}`, req.body || {}))));
+386 post /api/assistant , aiLimit, h(async (req, res) => res.json(await ask(req.body?.text, req.user, req.body?.history || []))));
+387 post /api/assistant/confirm/:id , rep, h(async (req, res) => res.json(await confirmAction(req.params.id, req.user))));
+390 get /api/notifications , (req, res) => { checkSlas(); res.json(all('SELECT * FROM notifications WHERE user_id IS NULL OR user_id = ? ORDER BY id DESC LIMIT 
+391 post /api/notifications/read , (req, res) => { run('UPDATE notifications SET read = 1 WHERE user_id IS NULL OR user_id = ?', req.user.id); res.json({ ok: tr
+392 get /api/settings , (_q, res) => res.json(getSettings()));
+393 put /api/settings/:group , admin, h((req, res) => {
+423 get /api/setup , mgr, (_q, res) => res.json(setupStatus()));
+424 get /api/today , (req, res) => res.json(today(req.user, { scope: req.query.scope === 'team' ? 'team' : 'mine' })));
+426 post /api/providers/test , mgr, h(async (_q, res) => {
+440 get /api/revenue , (req, res) => {
+445 get /api/revenue/flow , (req, res) => res.json(stageFlow({ demo: req.query.demo || '', by: ['owner', 'industry'].includes(req.query.by) ? req.query.by : nul
+446 post /api/revenue/model/train , mgr, h((req, res) => res.json(trainModel({ demo: config.demo && req.body?.includeDemo ? '' : 'exclude' }))));
+447 post /api/revenue/model/apply , admin, h((req, res) => {
+458 get /api/deliverability , (req, res) => {
+468 post /api/deliverability/domain-check , mgr, h(async (_q, res) => res.json(await domainHealth())));
+469 post /api/deliverability/resume , admin, h((req, res) => { resumeSending(req.user); res.json({ ok: true }); }));
+470 post /api/deliverability/pause , admin, h((req, res) => { pauseSending(String(req.body?.reason || `Paused manually by ${req.user.email}`).slice(0, 300), req
+471 get /api/data-quality , (req, res) => res.json(qualityReport({ demo: req.query.demo })));
+472 post /api/data-quality/verify , rep, h(async (req, res) => res.json(await verifyStaleContacts({ limit: Math.min(500, Number(req.body?.limit) || 200) }))));
+473 post /api/contacts/:id/verify , rep, h(async (req, res) => { const r = await verifyContact(Number(req.params.id)); if (!r) throw Object.assign(new Error('Co
+474 post /api/businesses/:id/close , rep, h((req, res) => res.json(markClosed(Number(req.params.id), String(req.body?.reason || 'Closed').slice(0, 200), req.use
+475 post /api/businesses/:id/reopen , rep, h((req, res) => res.json(reopenBusiness(Number(req.params.id), req.user.email))));
+478 get /api/sla/queue , (req, res) => res.json(slaQueue({ demo: req.query.demo })));
+479 get /api/sla/stats , (req, res) => res.json(slaStats({ demo: req.query.demo, from: req.query.from })));
+480 get /api/sla/meta , (_q, res) => res.json({ channels: CHANNELS, buckets: BUCKETS.map(({ key, label }) => ({ key, label })) }));
+481 post /api/leads/:id/respond , rep, h((req, res) => {
+491 post /api/sla/:id/assign , mgr, h((req, res) => {
+501 get /api/team , (_q, res) => res.json(all(`SELECT id, name, email, role FROM users WHERE role IN ('rep','manager','admin') ORDER BY role, email`)));
+502 get /api/users , admin, (_q, res) => res.json(all('SELECT id, email, name, role, created_at FROM users')));
+503 post /api/users , admin, h((req, res) => {
+508 get /api/audit , admin, (_q, res) => res.json(all(`SELECT a.*, u.email FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 200`)

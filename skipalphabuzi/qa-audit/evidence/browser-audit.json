@@ -1,0 +1,490 @@
+inbound payload accepted: 200
+{
+ "pages": {
+  "today": {
+   "ms": 306,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 33
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 57
+    }
+   ]
+  },
+  "speed": {
+   "ms": 304,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 49
+    },
+    {
+     "id": "empty-table-header",
+     "impact": "minor",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 40
+    }
+   ]
+  },
+  "prospects": {
+   "ms": 306,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 106
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 16
+    }
+   ]
+  },
+  "pipeline": {
+   "ms": 308,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 187
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 571
+    }
+   ]
+  },
+  "revenue": {
+   "ms": 306,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 15
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 19
+    }
+   ]
+  },
+  "map": {
+   "ms": 304,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 5
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 25
+    },
+    {
+     "id": "scrollable-region-focusable",
+     "impact": "serious",
+     "nodes": 1
+    },
+    {
+     "id": "select-name",
+     "impact": "critical",
+     "nodes": 1
+    }
+   ]
+  },
+  "outreach": {
+   "ms": 308,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 36
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 152
+    }
+   ]
+  },
+  "health": {
+   "ms": 304,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 21
+    },
+    {
+     "id": "empty-table-header",
+     "impact": "minor",
+     "nodes": 1
+    },
+    {
+     "id": "label",
+     "impact": "critical",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 22
+    }
+   ]
+  },
+  "targeting": {
+   "ms": 304,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 12
+    },
+    {
+     "id": "empty-table-header",
+     "impact": "minor",
+     "nodes": 2
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 46
+    }
+   ]
+  },
+  "agents": {
+   "ms": 303,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 13
+    },
+    {
+     "id": "empty-table-header",
+     "impact": "minor",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 71
+    }
+   ]
+  },
+  "dashboard": {
+   "ms": 306,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 22
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 49
+    },
+    {
+     "id": "scrollable-region-focusable",
+     "impact": "serious",
+     "nodes": 1
+    }
+   ]
+  },
+  "setup": {
+   "ms": 303,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 11
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "link-in-text-block",
+     "impact": "serious",
+     "nodes": 6
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 9
+    }
+   ]
+  },
+  "settings": {
+   "ms": 303,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "nodes": 16
+    },
+    {
+     "id": "label",
+     "impact": "critical",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-no-duplicate-banner",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-one-main",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "landmark-unique",
+     "impact": "moderate",
+     "nodes": 1
+    },
+    {
+     "id": "link-in-text-block",
+     "impact": "serious",
+     "nodes": 1
+    },
+    {
+     "id": "region",
+     "impact": "moderate",
+     "nodes": 45
+    },
+    {
+     "id": "select-name",
+     "impact": "critical",
+     "nodes": 2
+    }
+   ]
+  }
+ },
+ "xss": {
+  "drawerOpened": true,
+  "drawerShowsEscapedText": true,
+  "executed": 0
+ },
+ "mobile": {
+  "today": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "speed": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "prospects": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "pipeline": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "revenue": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "map": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "outreach": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "health": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "targeting": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "agents": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "dashboard": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "setup": {
+   "scrollWidth": 390,
+   "viewport": 390
+  },
+  "settings": {
+   "scrollWidth": 478,
+   "viewport": 478
+  }
+ },
+ "nativeDialogs": 0,
+ "pageErrors": [],
+ "pwa": {
+  "manifest": false,
+  "serviceWorker": false
+ }
+}

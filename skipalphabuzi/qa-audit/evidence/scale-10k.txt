@@ -1,0 +1,14 @@
+seeded 10000 leads in 110 ms; db 6.1 MB; rss 75 MB
+/api/leads?limit=100               status 200  median     68 ms       31 KB
+/api/leads?limit=100&q=Biz%2099    status 200  median     60 ms       32 KB
+/api/pipeline                      status 200  median     54 ms      102 KB
+/api/dashboard                     status 200  median     87 ms       12 KB
+/api/today                         status 200  median     17 ms        3 KB
+/api/geo                           status 200  median     74 ms     2046 KB
+/api/revenue                       status 200  median     68 ms        2 KB
+/api/sla/queue                     status 200  median      2 ms        0 KB
+/api/data-quality                  status 200  median     81 ms       10 KB
+/api/export/leads.csv              status 200  median     89 ms     1562 KB
+burst /api/leads?limit=50    {"total":100,"wallMs":"5864","p50":"1157","p95":"1948","rps":"17.1"}
+burst /api/dashboard         {"total":30,"wallMs":"2446","p50":"810","p95":"842","rps":"12.3"}
+rss after: 283 MB

@@ -1,0 +1,15 @@
+# Subtest: bulk actions: assign (managers only), move stage (lost needs a reason), mark closed, draft
+ok 64 - bulk actions: assign (managers only), move stage (lost needs a reason), mark closed, draft
+  ---
+  duration_ms: 81.950359
+  type: 'test'
+  ...
+1..64
+# tests 64
+# suites 0
+# pass 64
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5505.002658
