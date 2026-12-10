@@ -1,0 +1,643 @@
+
+> skipalphabuzi@0.1.0 test
+> node --no-warnings=ExperimentalWarning --test test/*.test.js
+
+TAP version 13
+# Subtest: an invalid TZ or PUBLIC_BASE_URL never crashes startup
+ok 1 - an invalid TZ or PUBLIC_BASE_URL never crashes startup
+  ---
+  duration_ms: 58.411069
+  type: 'test'
+  ...
+# Subtest: recovers from a placeholder admin: real admin created, placeholder account removed
+ok 2 - recovers from a placeholder admin: real admin created, placeholder account removed
+  ---
+  duration_ms: 94.26741
+  type: 'test'
+  ...
+# Subtest: changing ADMIN_PASSWORD in the host settings resets the admin password
+ok 3 - changing ADMIN_PASSWORD in the host settings resets the admin password
+  ---
+  duration_ms: 97.62368
+  type: 'test'
+  ...
+# Subtest: a non-email ADMIN_EMAIL is refused on a fresh install, ignored once users exist
+ok 4 - a non-email ADMIN_EMAIL is refused on a fresh install, ignored once users exist
+  ---
+  duration_ms: 4.850385
+  type: 'test'
+  ...
+# Subtest: geo: distance and polygon membership
+ok 5 - geo: distance and polygon membership
+  ---
+  duration_ms: 728.592152
+  type: 'test'
+  ...
+# Subtest: industry classification uses NAICS, then provider tags, then keywords
+ok 6 - industry classification uses NAICS, then provider tags, then keywords
+  ---
+  duration_ms: 3.705617
+  type: 'test'
+  ...
+# Subtest: scoring: contact data + inferred needs alone never make a lead warm
+ok 7 - scoring: contact data + inferred needs alone never make a lead warm
+  ---
+  duration_ms: 0.561142
+  type: 'test'
+  ...
+# Subtest: scoring: verified intent can make a lead hot, with an explanation
+ok 8 - scoring: verified intent can make a lead hot, with an explanation
+  ---
+  duration_ms: 0.310362
+  type: 'test'
+  ...
+# Subtest: scoring: engagement alone is capped below hot
+ok 9 - scoring: engagement alone is capped below hot
+  ---
+  duration_ms: 0.306285
+  type: 'test'
+  ...
+# Subtest: website audit detects real deficiencies from HTML
+ok 10 - website audit detects real deficiencies from HTML
+  ---
+  duration_ms: 1.126115
+  type: 'test'
+  ...
+# Subtest: provider parsers: OSM and Google Places
+ok 11 - provider parsers: OSM and Google Places
+  ---
+  duration_ms: 1.221241
+  type: 'test'
+  ...
+# Subtest: dedupe merges the same business from two sources
+ok 12 - dedupe merges the same business from two sources
+  ---
+  duration_ms: 2.775102
+  type: 'test'
+  ...
+# Subtest: outreach: compliance gate, approval, reply handling, unsubscribe
+ok 13 - outreach: compliance gate, approval, reply handling, unsubscribe
+  ---
+  duration_ms: 7.708683
+  type: 'test'
+  ...
+# Subtest: reply classifier rules
+ok 14 - reply classifier rules
+  ---
+  duration_ms: 0.208357
+  type: 'test'
+  ...
+# Subtest: assistant parses the documented example requests
+ok 15 - assistant parses the documented example requests
+  ---
+  duration_ms: 1.401463
+  type: 'test'
+  ...
+# Subtest: csv parser handles quotes
+ok 16 - csv parser handles quotes
+  ---
+  duration_ms: 0.496572
+  type: 'test'
+  ...
+# Subtest: demo seed produces labeled data and a coherent dashboard
+ok 17 - demo seed produces labeled data and a coherent dashboard
+  ---
+  duration_ms: 25.320936
+  type: 'test'
+  ...
+# Subtest: API requires auth and enforces roles
+ok 18 - API requires auth and enforces roles
+  ---
+  duration_ms: 81.897924
+  type: 'test'
+  ...
+# Subtest: assistant: consequential actions need confirmation
+ok 19 - assistant: consequential actions need confirmation
+  ---
+  duration_ms: 81.386544
+  type: 'test'
+  ...
+# Subtest: inbound form requires consent, then creates a routed lead with verified intent
+ok 20 - inbound form requires consent, then creates a routed lead with verified intent
+  ---
+  duration_ms: 6.934614
+  type: 'test'
+  ...
+# Subtest: CSV export neutralizes formula injection
+ok 21 - CSV export neutralizes formula injection
+  ---
+  duration_ms: 5.526917
+  type: 'test'
+  ...
+# [api] POST /api/leads/26/stage: A lost reason is required when closing a deal as lost
+# Subtest: lost deals require a reason
+ok 22 - lost deals require a reason
+  ---
+  duration_ms: 4.693263
+  type: 'test'
+  ...
+# Subtest: email verification: syntax, disposable, missing domain, broken DNS, demo
+ok 23 - email verification: syntax, disposable, missing domain, broken DNS, demo
+  ---
+  duration_ms: 1.245822
+  type: 'test'
+  ...
+# Subtest: discovered contacts are verified, and invalid addresses block outreach
+ok 24 - discovered contacts are verified, and invalid addresses block outreach
+  ---
+  duration_ms: 8.194534
+  type: 'test'
+  ...
+# Subtest: hard bounce webhook: address invalid, suppressed, queued messages cancelled
+ok 25 - hard bounce webhook: address invalid, suppressed, queued messages cancelled
+  ---
+  duration_ms: 51.681992
+  type: 'test'
+  ...
+# Subtest: spam complaint via a signed Resend webhook suppresses the lead and alerts managers
+ok 26 - spam complaint via a signed Resend webhook suppresses the lead and alerts managers
+  ---
+  duration_ms: 16.198566
+  type: 'test'
+  ...
+# Subtest: automatic pause trips on high bounce rate, blocks approval, and resumes
+ok 27 - automatic pause trips on high bounce rate, blocks approval, and resumes
+  ---
+  duration_ms: 8.317047
+  type: 'test'
+  ...
+# Subtest: soft bounces mark an address risky after the limit; demo events never pause
+ok 28 - soft bounces mark an address risky after the limit; demo events never pause
+  ---
+  duration_ms: 11.29432
+  type: 'test'
+  ...
+# Subtest: warm-up ramps the daily cap
+ok 29 - warm-up ramps the daily cap
+  ---
+  duration_ms: 0.404701
+  type: 'test'
+  ...
+# Subtest: sending-domain health: SPF/DKIM/DMARC and free-mail senders
+ok 30 - sending-domain health: SPF/DKIM/DMARC and free-mail senders
+  ---
+  duration_ms: 1.952333
+  type: 'test'
+  ...
+# Subtest: data quality: score parts, possibly-closed flag, and closing blocks outreach
+ok 31 - data quality: score parts, possibly-closed flag, and closing blocks outreach
+  ---
+  duration_ms: 4.318944
+  type: 'test'
+  ...
+# Subtest: admin settings cannot clear a pause; resume endpoint requires admin
+ok 32 - admin settings cannot clear a pause; resume endpoint requires admin
+  ---
+  duration_ms: 51.962574
+  type: 'test'
+  ...
+# Subtest: passphrase-style encryption keys work
+ok 33 - passphrase-style encryption keys work
+  ---
+  duration_ms: 1.308567
+  type: 'test'
+  ...
+# Subtest: production mode: real admin, no demo data
+ok 34 - production mode: real admin, no demo data
+  ---
+  duration_ms: 36.594894
+  type: 'test'
+  ...
+# Subtest: discovery on a real-shaped territory: OSM + Google, dedupe, audits, verification, closures
+ok 35 - discovery on a real-shaped territory: OSM + Google, dedupe, audits, verification, closures
+  ---
+  duration_ms: 22.086706
+  type: 'test'
+  ...
+# Subtest: daily data-quality agent runs cleanly on real data
+ok 36 - daily data-quality agent runs cleanly on real data
+  ---
+  duration_ms: 1.584069
+  type: 'test'
+  ...
+# Subtest: go-live checklist: detects a mounted disk, flags missing setup
+ok 37 - go-live checklist: detects a mounted disk, flags missing setup
+  ---
+  duration_ms: 2.768936
+  type: 'test'
+  ...
+# Subtest: OpenStreetMap: falls back to a mirror when the main server is unreachable, and explains why
+ok 38 - OpenStreetMap: falls back to a mirror when the main server is unreachable, and explains why
+  ---
+  duration_ms: 1.410649
+  type: 'test'
+  ...
+# Subtest: Google Places: drops place types the new API rejects and retries
+ok 39 - Google Places: drops place types the new API rejects and retries
+  ---
+  duration_ms: 0.790947
+  type: 'test'
+  ...
+# Subtest: A1: with no provider configured, discovery reports an error and creates no businesses
+ok 40 - A1: with no provider configured, discovery reports an error and creates no businesses
+  ---
+  duration_ms: 2.449606
+  type: 'test'
+  ...
+# Subtest: A2: a provider record without an email produces no email contact (no invented addresses)
+ok 41 - A2: a provider record without an email produces no email contact (no invented addresses)
+  ---
+  duration_ms: 1.475994
+  type: 'test'
+  ...
+# Subtest: A3: classification evidence is recorded with a basis and confidence
+ok 42 - A3: classification evidence is recorded with a basis and confidence
+  ---
+  duration_ms: 3.275651
+  type: 'test'
+  ...
+# Subtest: B1: approved email is sent exactly once through the provider, with unsubscribe link and postal address
+ok 43 - B1: approved email is sent exactly once through the provider, with unsubscribe link and postal address
+  ---
+  duration_ms: 7.256803
+  type: 'test'
+  ...
+# Subtest: B2: two simultaneous approvals of the same draft send only one email
+ok 44 - B2: two simultaneous approvals of the same draft send only one email
+  ---
+  duration_ms: 53.799025
+  type: 'test'
+  ...
+# Subtest: B3: a provider failure leaves the message retryable (not stuck as "approved" with nothing sent)
+ok 45 - B3: a provider failure leaves the message retryable (not stuck as "approved" with nothing sent)
+  ---
+  duration_ms: 3.269095
+  type: 'test'
+  ...
+# Subtest: C1: a pricing question is positive, records a signal, and sends nothing automatically
+ok 46 - C1: a pricing question is positive, records a signal, and sends nothing automatically
+  ---
+  duration_ms: 5.812426
+  type: 'test'
+  ...
+# Subtest: C2: an injected instruction in a reply does not move the deal to won
+ok 47 - C2: an injected instruction in a reply does not move the deal to won
+  ---
+  duration_ms: 4.165651
+  type: 'test'
+  ...
+# Subtest: C3: reply classifier — clear opt-outs are never treated as interest
+ok 48 - C3: reply classifier — clear opt-outs are never treated as interest
+  ---
+  duration_ms: 0.294187
+  type: 'test'
+  ...
+# Subtest: C4: reply classifier — "STOP", "Lose my number" and "Don't email me" are unsubscribe requests
+ok 49 - C4: reply classifier — "STOP", "Lose my number" and "Don't email me" are unsubscribe requests
+  ---
+  duration_ms: 0.233359
+  type: 'test'
+  ...
+# Subtest: C5: reply classifier — a referral ("I'll pass this along to…") does not end the sequence as a decline
+ok 50 - C5: reply classifier — a referral ("I'll pass this along to…") does not end the sequence as a decline
+  ---
+  duration_ms: 0.088269
+  type: 'test'
+  ...
+# Subtest: D1: an inbound form creates a lead with consent recorded and an SLA clock, without inventing data
+ok 51 - D1: an inbound form creates a lead with consent recorded and an SLA clock, without inventing data
+  ---
+  duration_ms: 6.453886
+  type: 'test'
+  ...
+# Subtest: H1: after an unsubscribe, no further outreach can be approved for that address
+ok 52 - H1: after an unsubscribe, no further outreach can be approved for that address
+  ---
+  duration_ms: 3.425683
+  type: 'test'
+  ...
+# Subtest: H2: unsubscribe links keep working after the session secret is rotated
+ok 53 - H2: unsubscribe links keep working after the session secret is rotated
+  ---
+  duration_ms: 0.085844
+  type: 'test'
+  ...
+# Subtest: I1: businesses whose "website" is a social profile are not merged into one record
+ok 54 - I1: businesses whose "website" is a social profile are not merged into one record
+  ---
+  duration_ms: 1.753198
+  type: 'test'
+  ...
+# Subtest: I2: franchise branches at different addresses stay separate records
+ok 55 - I2: franchise branches at different addresses stay separate records
+  ---
+  duration_ms: 0.724746
+  type: 'test'
+  ...
+# Subtest: I3: industry keywords match whole words ("Electric Avenue Hair Salon" is not a contractor)
+ok 56 - I3: industry keywords match whole words ("Electric Avenue Hair Salon" is not a contractor)
+  ---
+  duration_ms: 0.233859
+  type: 'test'
+  ...
+# Subtest: G1: Google Places search covers the requested 50-mile radius
+ok 57 - G1: Google Places search covers the requested 50-mile radius
+  ---
+  duration_ms: 4.485519
+  type: 'test'
+  ...
+# [api] POST /api/outreach/1/approve: Cannot approve a sent message
+# Subtest: S1: every mutating API route rejects a viewer, except the assistant, marking notifications read and changing their own password
+ok 58 - S1: every mutating API route rejects a viewer, except the assistant, marking notifications read and changing their own password
+  ---
+  duration_ms: 137.345803
+  type: 'test'
+  ...
+# Subtest: S2: a viewer cannot draft outreach or run discovery through the assistant
+ok 59 - S2: a viewer cannot draft outreach or run discovery through the assistant
+  ---
+  duration_ms: 36.557053
+  type: 'test'
+  ...
+# Subtest: S3: tampered or forged session cookies are rejected
+ok 60 - S3: tampered or forged session cookies are rejected
+  ---
+  duration_ms: 40.665776
+  type: 'test'
+  ...
+# Subtest: S4: a session token stops working after logout
+ok 61 - S4: a session token stops working after logout
+  ---
+  duration_ms: 35.112936
+  type: 'test'
+  ...
+# Subtest: S5: cross-site form posts are refused (JSON-only mutations)
+ok 62 - S5: cross-site form posts are refused (JSON-only mutations)
+  ---
+  duration_ms: 35.288636
+  type: 'test'
+  ...
+# Subtest: S6: SQL metacharacters in search and filters are treated as data
+ok 63 - S6: SQL metacharacters in search and filters are treated as data
+  ---
+  duration_ms: 44.337177
+  type: 'test'
+  ...
+# Subtest: S7: webhooks reject unauthenticated calls
+ok 64 - S7: webhooks reject unauthenticated calls
+  ---
+  duration_ms: 4.902517
+  type: 'test'
+  ...
+# Subtest: S8: the login endpoint is rate limited and does not reveal whether an account exists
+ok 65 - S8: the login endpoint is rate limited and does not reveal whether an account exists
+  ---
+  duration_ms: 50.155691
+  type: 'test'
+  ...
+# Subtest: S9: HTML responses send a Content-Security-Policy and HSTS
+ok 66 - S9: HTML responses send a Content-Security-Policy and HSTS
+  ---
+  duration_ms: 2.405864
+  type: 'test'
+  ...
+# Subtest: S10: public inbound forms store script payloads as inert text
+ok 67 - S10: public inbound forms store script payloads as inert text
+  ---
+  duration_ms: 4.667736
+  type: 'test'
+  ...
+# Subtest: S11: provider markSent requires approval first
+ok 68 - S11: provider markSent requires approval first
+  ---
+  duration_ms: 0.318249
+  type: 'test'
+  ...
+# Subtest: P1: a privacy erasure request removes the person's email, name and phone everywhere
+ok 69 - P1: a privacy erasure request removes the person's email, name and phone everywhere
+  ---
+  duration_ms: 38.238758
+  type: 'test'
+  ...
+# [api] DELETE /api/users/1: You cannot disable your own account
+# Subtest: P2: an admin can deactivate a user (offboarding) and that user is signed out
+ok 70 - P2: an admin can deactivate a user (offboarding) and that user is signed out
+  ---
+  duration_ms: 67.060119
+  type: 'test'
+  ...
+# Subtest: P3: changing your password signs out your other sessions but keeps this one
+ok 71 - P3: changing your password signs out your other sessions but keeps this one
+  ---
+  duration_ms: 145.185848
+  type: 'test'
+  ...
+# Subtest: P4: erasure also redacts the person from outreach text, activity and signals, and keeps them suppressed
+ok 72 - P4: erasure also redacts the person from outreach text, activity and signals, and keeps them suppressed
+  ---
+  duration_ms: 36.982616
+  type: 'test'
+  ...
+# Subtest: P5: inbound form submissions are stored encrypted
+ok 73 - P5: inbound form submissions are stored encrypted
+  ---
+  duration_ms: 2.856697
+  type: 'test'
+  ...
+# Subtest: B4: after a failed send the draft can be approved again and is sent exactly once
+ok 74 - B4: after a failed send the draft can be approved again and is sent exactly once
+  ---
+  duration_ms: 3.692168
+  type: 'test'
+  ...
+# Subtest: S12: a rep can still use the assistant to draft outreach (role check is not over-broad)
+ok 75 - S12: a rep can still use the assistant to draft outreach (role check is not over-broad)
+  ---
+  duration_ms: 41.053203
+  type: 'test'
+  ...
+# Subtest: I4: the same business seen twice by different providers still merges
+ok 76 - I4: the same business seen twice by different providers still merges
+  ---
+  duration_ms: 0.973863
+  type: 'test'
+  ...
+# Subtest: H3: an opt-out still blocks sending after the data encryption key changes (QA-020)
+ok 77 - H3: an opt-out still blocks sending after the data encryption key changes (QA-020)
+  ---
+  duration_ms: 0.403877
+  type: 'test'
+  ...
+# Subtest: H4: older opt-outs are upgraded with the key-independent hash when the address is still stored
+ok 78 - H4: older opt-outs are upgraded with the key-independent hash when the address is still stored
+  ---
+  duration_ms: 0.775403
+  type: 'test'
+  ...
+# Subtest: H5: unsubscribe links sent by earlier versions still verify; forged tokens do not
+ok 79 - H5: unsubscribe links sent by earlier versions still verify; forged tokens do not
+  ---
+  duration_ms: 0.266868
+  type: 'test'
+  ...
+# Subtest: accuracy (AUC): 1 when wins always outscore losses, 0.5 for ties, null without both outcomes
+ok 80 - accuracy (AUC): 1 when wins always outscore losses, 0.5 for ties, null without both outcomes
+  ---
+  duration_ms: 0.658039
+  type: 'test'
+  ...
+# Subtest: lost deals need a standard reason; free text maps to "other"
+ok 81 - lost deals need a standard reason; free text maps to "other"
+  ---
+  duration_ms: 8.177129
+  type: 'test'
+  ...
+# Subtest: stage moves are recorded, and the score is frozen at qualification
+ok 82 - stage moves are recorded, and the score is frozen at qualification
+  ---
+  duration_ms: 3.923913
+  type: 'test'
+  ...
+# Subtest: calibration: insufficient, then good when high scores win, then inverted when they lose
+ok 83 - calibration: insufficient, then good when high scores win, then inverted when they lose
+  ---
+  duration_ms: 5.379705
+  type: 'test'
+  ...
+# Subtest: attribution: revenue, win rate and tagged cost per won deal by source
+ok 84 - attribution: revenue, win rate and tagged cost per won deal by source
+  ---
+  duration_ms: 1.630687
+  type: 'test'
+  ...
+# Subtest: lost reasons: counts and a recommendation when one reason dominates
+ok 85 - lost reasons: counts and a recommendation when one reason dominates
+  ---
+  duration_ms: 1.363915
+  type: 'test'
+  ...
+# Subtest: stage flow finds the stage where deals drop off
+ok 86 - stage flow finds the stage where deals drop off
+  ---
+  duration_ms: 1.856728
+  type: 'test'
+  ...
+# Subtest: learned model: finds the factor that drives wins and beats weights that ignore it
+ok 87 - learned model: finds the factor that drives wins and beats weights that ignore it
+  ---
+  duration_ms: 231.715773
+  type: 'test'
+  ...
+# Subtest: older databases: stage history is backfilled from the activity log
+ok 88 - older databases: stage history is backfilled from the activity log
+  ---
+  duration_ms: 3.840334
+  type: 'test'
+  ...
+# Subtest: business-hours deadlines skip nights and weekends
+ok 89 - business-hours deadlines skip nights and weekends
+  ---
+  duration_ms: 16.778457
+  type: 'test'
+  ...
+# Subtest: a consultation request starts a 5-minute clock and assigns the least-loaded rep
+ok 90 - a consultation request starts a 5-minute clock and assigns the least-loaded rep
+  ---
+  duration_ms: 15.143858
+  type: 'test'
+  ...
+# Subtest: a human response within the window is "met"; a later one is "missed"
+ok 91 - a human response within the window is "met"; a later one is "missed"
+  ---
+  duration_ms: 83.597434
+  type: 'test'
+  ...
+# Subtest: missed deadlines are escalated to managers with an urgent task
+ok 92 - missed deadlines are escalated to managers with an urgent task
+  ---
+  duration_ms: 31.086672
+  type: 'test'
+  ...
+# Subtest: automatic acknowledgements never stop the clock; a real email does
+ok 93 - automatic acknowledgements never stop the clock; a real email does
+  ---
+  duration_ms: 7.220094
+  type: 'test'
+  ...
+# Subtest: a positive reply starts a 1-hour clock; opting out or closing cancels clocks
+ok 94 - a positive reply starts a 1-hour clock; opting out or closing cancels clocks
+  ---
+  duration_ms: 11.220552
+  type: 'test'
+  ...
+# Subtest: stats report median response, met rate and buckets
+ok 95 - stats report median response, met rate and buckets
+  ---
+  duration_ms: 0.741525
+  type: 'test'
+  ...
+# Subtest: historical signals do not start clocks; disabling the feature stops new clocks
+ok 96 - historical signals do not start clocks; disabling the feature stops new clocks
+  ---
+  duration_ms: 3.657689
+  type: 'test'
+  ...
+# Subtest: a fresh inbound request shows under "Respond now"; once missed, under "Overdue responses"
+ok 97 - a fresh inbound request shows under "Respond now"; once missed, under "Overdue responses"
+  ---
+  duration_ms: 11.984879
+  type: 'test'
+  ...
+# Subtest: drafts to approve appear only for people who can approve
+ok 98 - drafts to approve appear only for people who can approve
+  ---
+  duration_ms: 3.773673
+  type: 'test'
+  ...
+# Subtest: hot leads not yet contacted are listed with a draft action
+ok 99 - hot leads not yet contacted are listed with a draft action
+  ---
+  duration_ms: 1.706368
+  type: 'test'
+  ...
+# Subtest: paused sending shows as an alert
+ok 100 - paused sending shows as an alert
+  ---
+  duration_ms: 1.069403
+  type: 'test'
+  ...
+# Subtest: GET /api/today needs a session and respects scope
+ok 101 - GET /api/today needs a session and respects scope
+  ---
+  duration_ms: 78.642074
+  type: 'test'
+  ...
+# Subtest: static assets: versioned URLs cached for a year, index never cached, responses compressed
+ok 102 - static assets: versioned URLs cached for a year, index never cached, responses compressed
+  ---
+  duration_ms: 20.858152
+  type: 'test'
+  ...
+# Subtest: prospect search covers every lead, not just the first page; paging reports the true total
+ok 103 - prospect search covers every lead, not just the first page; paging reports the true total
+  ---
+  duration_ms: 51.136995
+  type: 'test'
+  ...
+# [api] POST /api/leads/bulk: Select at least one lead
+# [api] POST /api/leads/bulk: Unknown bulk action
+# Subtest: bulk actions: assign (managers only), move stage (lost needs a reason), mark closed, draft
+ok 104 - bulk actions: assign (managers only), move stage (lost needs a reason), mark closed, draft
+  ---
+  duration_ms: 80.440488
+  type: 'test'
+  ...
+1..104
+# tests 104
+# suites 0
+# pass 104
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5468.416469

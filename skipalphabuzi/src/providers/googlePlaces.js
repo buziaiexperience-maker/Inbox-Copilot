@@ -3,6 +3,7 @@
 // this provider get cache_expires_at and are refreshed (or dropped) by the refresh job.
 import { config } from '../config.js';
 import { INDUSTRIES, industryLabel } from '../industries.js';
+import { tileCircle } from '../geo.js';
 
 export const name = 'google_places';
 export const label = 'Google Places API (New)';
@@ -29,7 +30,28 @@ export function parse(p) {
 // skipped from then on, so one outdated type never blocks a whole search.
 export const unsupportedTypes = new Set();
 
+// Google caps a search circle at 50 km (31 mi) and returns at most 20 places per request, so
+// larger areas are covered with several smaller searches (each still capped at 20 results).
+export const MAX_RADIUS_MI = 30;
+export const MAX_TILES = 25;
 export async function search({ center, radiusMi, industries = [], limit = 20 }, fetchImpl = fetch) {
+  const tiles = tileCircle(center, radiusMi, MAX_RADIUS_MI);
+  const use = tiles.slice(0, MAX_TILES);
+  const out = [], seen = new Set(), notes = new Set();
+  let requests = 0;
+  for (const t of use) {
+    const part = await searchOne({ center: t.center, radiusMi: t.radiusMi, industries, limit }, fetchImpl);
+    requests += part.requests;
+    (part.notes || []).forEach((n) => notes.add(n));
+    for (const r of part) if (!seen.has(r.externalId)) { seen.add(r.externalId); out.push(r); }
+  }
+  if (tiles.length > 1) notes.add(`Google Places: covered ${radiusMi} mi with ${use.length} searches of up to ${MAX_RADIUS_MI} mi${tiles.length > use.length ? ` (limited to ${MAX_TILES} of ${tiles.length} needed — coverage is partial; use a smaller radius or split the territory)` : ''}. Each search returns at most 20 places.`);
+  out.requests = requests;
+  if (notes.size) out.notes = [...notes];
+  return out;
+}
+
+async function searchOne({ center, radiusMi, industries = [], limit = 20 }, fetchImpl = fetch) {
   const headers = { 'Content-Type': 'application/json', 'X-Goog-Api-Key': config.googlePlacesKey, 'X-Goog-FieldMask': FIELDS };
   const circle = { circle: { center: { latitude: center.lat, longitude: center.lng }, radius: Math.min(50000, radiusMi * 1609.34) } };
   const inds = INDUSTRIES.filter((i) => !industries.length || industries.includes(i.key));

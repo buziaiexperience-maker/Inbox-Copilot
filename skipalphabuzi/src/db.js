@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS users (
   pw_hash TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Server-only secrets generated on first start (never returned by any API).
+CREATE TABLE IF NOT EXISTS secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
 CREATE TABLE IF NOT EXISTS icps (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, product TEXT, description TEXT,
   industries TEXT NOT NULL DEFAULT '[]', min_employees INTEGER, max_employees INTEGER,
@@ -165,7 +167,8 @@ export function openDb(file = path.join(config.dataDir, 'skipalphabuzi.db')) {
     'CREATE INDEX IF NOT EXISTS ix_out_provider ON outreach(provider_ref)',
     'ALTER TABLE leads ADD COLUMN lost_reason_code TEXT', 'ALTER TABLE costs ADD COLUMN source TEXT',
     'ALTER TABLE inbound_submissions ADD COLUMN email_hash TEXT', 'ALTER TABLE users ADD COLUMN disabled_at TEXT',
-    'ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0'
+    'ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE suppression ADD COLUMN stable_hash TEXT', 'CREATE INDEX IF NOT EXISTS ix_supp_stable ON suppression(stable_hash)'
   ]) { try { db.exec(sql); } catch { /* already applied */ } }
   return db;
 }

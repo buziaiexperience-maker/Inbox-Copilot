@@ -47,8 +47,22 @@ export function createApp() {
   app.use(compression());
   app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if (req.url.startsWith('/webhooks/')) req.rawBody = buf.toString('utf8'); } }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+  // Content-Security-Policy: only our own scripts (plus the one inline theme snippet in index.html,
+  // allowed by its hash), our own API, and OpenStreetMap map tiles. Inline styles are still used.
+  const indexSrc = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const inlineHashes = [...indexSrc.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, js]) => `'sha256-${crypto.createHash('sha256').update(js).digest('base64')}'`);
+  const csp = (frameAncestors) => [
+    "default-src 'self'", `script-src 'self' ${inlineHashes.join(' ')}`.trim(), "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https://*.tile.openstreetmap.org", "font-src 'self' data:", "connect-src 'self'",
+    "object-src 'none'", "base-uri 'self'", "form-action 'self'", `frame-ancestors ${frameAncestors}`
+  ].join('; ');
+  const CSP_PAGE = csp("'none'"), CSP_LANDING = csp("'self'");
   app.use((req, res, next) => {
-    res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': req.path.startsWith('/l/') ? 'SAMEORIGIN' : 'DENY' });
+    const landing = req.path.startsWith('/l/');
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'X-Frame-Options': landing ? 'SAMEORIGIN' : 'DENY',
+      'Content-Security-Policy': landing ? CSP_LANDING : CSP_PAGE });
+    // HSTS only means something over HTTPS (Render terminates TLS and sets X-Forwarded-Proto).
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000');
     next();
   });
 
@@ -581,7 +595,7 @@ function integrations() {
 }
 
 const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:10vh auto;padding:0 16px;color:#191919;background:#f9f9f9}button{font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#2370cd;color:#fff;cursor:pointer}</style></head><body>${body}</body></html>`;
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:10vh auto;padding:0 16px;color:#191919;background:#f9f9f9}button{font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#2370cd;color:#fff;cursor:pointer}</style></head><body><main>${body}</main></body></html>`;
 
 function landingPage(c) {
   const where = c.city ? `${c.city} (${c.zip})` : `ZIP ${c.zip}`;

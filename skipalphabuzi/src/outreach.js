@@ -2,7 +2,7 @@
 // sending, response detection, unsubscribe/suppression, follow-up sequences, A/B variants.
 import { all, getSettings, insert, J, one, run, update, now } from './db.js';
 import { config } from './config.js';
-import { decrypt, emailHash, unsubToken } from './security.js';
+import { decrypt, emailHash, unsubToken, verifyUnsubToken, stableEmailHash } from './security.js';
 import { industryLabel, subLabel } from './industries.js';
 import { structured, withFallback } from './ai.js';
 import { applyEvent, logActivity } from './pipeline.js';
@@ -17,11 +17,21 @@ const DAY = 86400e3;
 export function pickContact(businessId) {
   const cs = all(`SELECT * FROM contacts WHERE business_id = ? AND email_hash IS NOT NULL AND verify_status <> 'invalid'
     ORDER BY CASE verify_status WHEN 'valid' THEN 0 WHEN 'unverified' THEN 1 WHEN 'unknown' THEN 1 ELSE 2 END, is_role_account ASC, id ASC`, businessId);
-  return cs.find((c) => !one('SELECT 1 FROM suppression WHERE email_hash = ?', c.email_hash)) || null;
+  return cs.find((c) => !contactSuppressed(c)) || null;
 }
-export const isSuppressed = (email) => Boolean(one('SELECT 1 FROM suppression WHERE email_hash = ?', emailHash(email)));
+// Suppression is matched two ways: the keyed email hash, and a stable hash that survives a change
+// of DATA_ENCRYPTION_KEY. Either match blocks sending.
+export const isSuppressed = (email) => Boolean(one('SELECT 1 FROM suppression WHERE email_hash = ? OR stable_hash = ?', emailHash(email), stableEmailHash(email)));
+export function contactSuppressed(c) {
+  if (!c) return false;
+  if (c.email_hash && one('SELECT 1 FROM suppression WHERE email_hash = ?', c.email_hash)) return true;
+  let email = null;
+  try { email = c.email_enc ? decrypt(c.email_enc) : null; } catch { email = null; }
+  return Boolean(email && one('SELECT 1 FROM suppression WHERE stable_hash = ?', stableEmailHash(email)));
+}
 export function suppress(email, reason, source = 'user') {
-  run('INSERT INTO suppression(email_hash, reason, source) VALUES (?, ?, ?) ON CONFLICT(email_hash) DO NOTHING', emailHash(email), reason, source);
+  run(`INSERT INTO suppression(email_hash, stable_hash, reason, source) VALUES (?, ?, ?, ?)
+    ON CONFLICT(email_hash) DO UPDATE SET stable_hash = COALESCE(suppression.stable_hash, excluded.stable_hash)`, emailHash(email), stableEmailHash(email), reason, source);
 }
 
 export function unsubscribeUrl(leadId, contactId) {
@@ -41,7 +51,7 @@ export function complianceCheck(o, s = getSettings()) {
   if (biz?.status === 'closed') blockers.push(`Business is marked closed${biz.status_reason ? ` (${biz.status_reason})` : ''}.`);
   if (s.deliverability.pausedAt && o.step !== 0) blockers.push(`Sending is paused: ${s.deliverability.pauseReason || 'see Deliverability'}`);
   if (!contact) blockers.push('No email contact on file — find a verified business contact first.');
-  else if (one('SELECT 1 FROM suppression WHERE email_hash = ?', contact.email_hash)) blockers.push('Contact email is on the suppression list.');
+  else if (contactSuppressed(contact)) blockers.push('Contact email is on the suppression list.');
   if (!s.company.physicalAddress) blockers.push('CAN-SPAM: set a valid physical postal address in Settings › Company.');
   if (!s.company.senderName || !s.company.name) blockers.push('Set sender name and company name in Settings › Company.');
   if (!/unsubscribe/i.test(o.body || '')) blockers.push('Message must include an unsubscribe link.');
@@ -357,7 +367,7 @@ function cancelPending(leadId) {
 
 /** Unsubscribe link handler. Token-checked; works without login. */
 export function unsubscribe(leadId, contactId, token) {
-  if (token !== unsubToken(leadId, contactId)) return false;
+  if (!verifyUnsubToken(leadId, contactId, token)) return false;
   const lead = one('SELECT * FROM leads WHERE id = ?', leadId);
   if (!lead) return false;
   const c = contactId ? one('SELECT * FROM contacts WHERE id = ?', contactId) : null;

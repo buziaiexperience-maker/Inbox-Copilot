@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
+import { one, run } from './db.js';
 
 // --- AES-256-GCM for contact emails/phones at rest ---
 let key;
@@ -72,8 +73,33 @@ export function verifySession(token) {
   return p.exp > Date.now() ? p : null;
 }
 
+// --- app secrets kept in the database ---
+// Opt-out links and the suppression list must keep working when SESSION_SECRET or
+// DATA_ENCRYPTION_KEY change, so they use their own secrets, generated once and stored server-side.
+const secretCache = new Map();
+export function appSecret(name) {
+  if (secretCache.has(name)) return secretCache.get(name);
+  let v = one('SELECT value FROM secrets WHERE key = ?', name)?.value;
+  if (!v) {
+    run('INSERT INTO secrets(key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', name, crypto.randomBytes(32).toString('hex'));
+    v = one('SELECT value FROM secrets WHERE key = ?', name).value;
+  }
+  secretCache.set(name, v);
+  return v;
+}
+export const resetSecretCache = () => secretCache.clear();
+
 // --- unsubscribe tokens (so links work without login and can't be forged) ---
-export const unsubToken = (leadId, contactId) => crypto.createHmac('sha256', config.sessionSecret).update(`unsub:${leadId}:${contactId}`).digest('base64url').slice(0, 24);
+export const unsubToken = (leadId, contactId) => crypto.createHmac('sha256', appSecret('unsubscribe')).update(`unsub:${leadId}:${contactId}`).digest('base64url').slice(0, 24);
+// Links sent by earlier versions were signed with SESSION_SECRET; they stay valid while it is unchanged.
+const legacyUnsubToken = (leadId, contactId) => crypto.createHmac('sha256', config.sessionSecret).update(`unsub:${leadId}:${contactId}`).digest('base64url').slice(0, 24);
+const same = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+export const verifyUnsubToken = (leadId, contactId, token) => same(token, unsubToken(leadId, contactId)) || same(token, legacyUnsubToken(leadId, contactId));
+
+/** Suppression key that does not depend on DATA_ENCRYPTION_KEY (see emailHash). */
+export const stableEmailHash = (e) => crypto.createHmac('sha256', appSecret('suppression')).update(normEmail(e)).digest('hex');
+/** Fingerprint of the current data key, to detect when it was changed. */
+export const dataKeyFingerprint = () => crypto.createHmac('sha256', dataKey()).update('skipalphabuzi:key-check').digest('hex').slice(0, 32);
 
 // --- sliding-window rate limiter ---
 export function rateLimiter({ windowMs, max, key = (req) => req.ip }) {

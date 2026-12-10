@@ -1,0 +1,4 @@
+businesses-holdout.json: 35/35 (100%)
+
+businesses.json: 24/25 (96%)
+  Homes for Pets Animal Rescue -> nonprofit/charity, expected smb_other

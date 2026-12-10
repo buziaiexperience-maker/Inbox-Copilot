@@ -1,0 +1,15 @@
+Accessibility re-scan after QA-017 fixes (2026-12-10)
+Tool: axe-core 4.10.2 injected via page.evaluate (so the app's own CSP stays in force),
+Chromium (Playwright), 1440x900, local demo workspace, every SPA route plus the lead drawer,
+the task dialog, a public landing page and the unsubscribe page.
+
+Before fixes (baseline, report 09): ~500 critical+serious nodes.
+After fixes:
+  light theme  critical+serious: 0  moderate+minor: 0  CSP violations: 0  page errors: 0
+  dark theme   critical+serious: 0  moderate+minor: 0  CSP violations: 0  page errors: 0
+  lead drawer: []   task dialog: []   landing page: []
+  unsubscribe page: landmark-one-main (moderate) + region (moderate) -> fixed by wrapping the
+  page in <main>; not re-scanned after that one-line change.
+
+Not done: manual screen-reader testing (NVDA/VoiceOver), full keyboard walk-through,
+200% zoom / reflow checks. Automated tools find only part of WCAG issues.

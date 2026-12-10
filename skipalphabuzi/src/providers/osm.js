@@ -3,6 +3,7 @@
 // Fair use: one query per discovery run, results cached in the database.
 import { config } from '../config.js';
 import { INDUSTRIES } from '../industries.js';
+import { tileCircle } from '../geo.js';
 
 export const name = 'osm';
 export const label = 'OpenStreetMap (Overpass API, ODbL)';
@@ -16,8 +17,10 @@ const SKIP_AMENITY = /^(parking|bench|waste_basket|toilets|fuel|atm|post_box|dri
  * bounding box, which public servers answer far faster than many separate radius searches.
  * Results are trimmed to the exact circle afterwards by the discovery engine.
  */
+// Public Overpass servers struggle with very large boxes, so wider searches are split into tiles.
+export const MAX_RADIUS_MI = 50;
 export function buildQuery({ center, radiusMi, industries = [], limit = 200 }) {
-  const r = Math.min(50, radiusMi); // keep public servers happy; larger areas are split by territory
+  const r = Math.min(MAX_RADIUS_MI, radiusMi); // larger areas are tiled by search()
   const dLat = r / 69, dLng = r / (69 * Math.cos((center.lat * Math.PI) / 180));
   const bbox = [center.lat - dLat, center.lng - dLng, center.lat + dLat, center.lng + dLng].map((x) => x.toFixed(5)).join(',');
   const byKey = new Map();
@@ -82,6 +85,20 @@ async function post(url, query, fetchImpl, timeoutMs) {
 }
 
 export async function search(params, fetchImpl = fetch) {
+  const tiles = tileCircle(params.center, params.radiusMi, MAX_RADIUS_MI);
+  if (tiles.length === 1) return searchOne(params, fetchImpl);
+  const out = [], seen = new Set(), notes = [];
+  for (const t of tiles) {
+    const part = await searchOne({ ...params, center: t.center, radiusMi: t.radiusMi }, fetchImpl);
+    notes.push(...(part.notes || []));
+    out.server = part.server;
+    for (const r of part) if (!seen.has(r.externalId)) { seen.add(r.externalId); out.push(r); }
+  }
+  out.notes = [...notes, `OpenStreetMap: covered ${params.radiusMi} mi with ${tiles.length} searches of up to ${MAX_RADIUS_MI} mi.`];
+  return out;
+}
+
+async function searchOne(params, fetchImpl = fetch) {
   const q = buildQuery(params);
   const failures = [];
   for (const url of endpoints()) {

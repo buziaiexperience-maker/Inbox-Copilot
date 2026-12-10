@@ -1,4 +1,6 @@
-# 17 — Remediation status (Phase 1, 2026-12-10)
+# 17 — Remediation status (Phases 1 and 2, 2026-12-10)
+
+> **Phase 2 update:** see "Phase 2 (P2 defects)" at the end. Current result: `npm test` = **104 tests, 104 pass, 0 fail, 0 todo**; root tests 5/5 (`evidence/tests-after-p2.txt`). The Phase 1 table below is kept as recorded; rows marked Open there are updated in the Phase 2 section.
 
 The owner authorised fixing the P1 defects and merging them. The baseline results in reports 01–16 are preserved as recorded and have not been rewritten; this file records what changed afterwards.
 
@@ -31,3 +33,39 @@ MFA (part of the original QA-014 remediation note) is **not** implemented yet; i
 - **Own use:** GO. The conditions in report 16 on double-clicking Approve, viewer accounts and Facebook-page merges no longer apply. Keep backing up `SESSION_SECRET` and `DATA_ENCRYPTION_KEY` (QA-006/020 are still open), and keep skimming neutral replies.
 - **Adding team members:** GO, now that offboarding and session revocation exist. MFA is recommended before adding many users.
 - **SaaS / white-label:** still NO-GO (reports 07, 08, 10).
+
+## Phase 2 (P2 defects)
+
+The owner authorised the P2 items. Each defect test had its `todo` flag removed. Two tests were **changed**, and both changes are recorded here so nobody has to take them on trust:
+- **S9 (headers):** HSTS is now checked on a request that arrives through the HTTPS proxy (`X-Forwarded-Proto: https`). Browsers ignore HSTS over plain HTTP, and the app is only served over HTTPS on Render, so sending it on HTTP would prove nothing. The assertion also became stricter: it now requires `script-src 'self'` without `'unsafe-inline'`, plus `frame-ancestors 'none'` and `object-src 'none'`.
+- **G1 (search coverage):** the old test checked a single radius value. It was replaced with a **stronger** geometric assertion: every point of a 2-mile grid over the 50-mile circle, boundary included, must fall inside some searched tile, and no tile may exceed the provider limit.
+
+New tests: H3, H4 and H5 (opt-out durability).
+
+| ID | Sev | Status | Fix | Verified by |
+|---|---|---|---|---|
+| QA-006 | P2 | **Fixed** | Unsubscribe links are signed with their own secret, generated once and stored in the database, so rotating `SESSION_SECRET` no longer breaks them. Links already sent (signed with the session secret) still verify while that secret is unchanged | H2, H5 |
+| QA-020 | P2 | **Fixed** | Suppression entries also store a hash keyed by a database-held secret, so opt-outs survive a change of `DATA_ENCRYPTION_KEY`. Existing entries are upgraded at startup when the address is still stored. A key change is detected by fingerprint: the app warns at startup and Go-live shows a failing "Encryption key unchanged" check | H3, H4 |
+| QA-012 | P2 | **Fixed** | Content-Security-Policy on every HTML response. Scripts are limited to `'self'` plus the hash of the one inline theme script, with `frame-ancestors 'none'` and `object-src 'none'`. Landing pages get a separate policy. HSTS (180 days) is sent over HTTPS. Browser run: 0 CSP violations | S9, browser scan |
+| QA-009 | P2 | **Fixed** | Large territories are searched as a grid of overlapping tiles: up to 30 mi each for Google, max 25 tiles, and up to 50 mi each for OSM. Results are de-duplicated. When the tile cap is reached, the run notes that coverage is partial | G1 |
+| QA-011 / QA-015 | P2 | **Fixed** (rules) | Industry keywords match whole words (no more "agency" inside "Insurance Agency" or "spa" inside "Spanish"). Longer phrases outweigh generic words. Common trades, legal, faith and nonprofit terms were added. The basis label now reads "keyword inference from name/description (not AI)" | I3, industry eval |
+| QA-017 | P2 | **Fixed** (automated scope) | <ul><li>Contrast: theme-aware "ink" colours, darker secondary text, button text colour per theme</li><li>Landmarks: `<header>` and `<main>`</li><li>Labels for unlabeled inputs, selects and textareas</li><li>Keyboard-focusable scrollable tables, visible focus rings, underlined in-text links</li></ul> | axe scan (`evidence/a11y-after-fix.txt`) |
+
+### Honest caveats
+- **Industry classification:** on the original 25-business set, 24/25 (the "Homes for Pets Animal Rescue" label disagreement remains, and the label was not changed to fit). On a new 35-business hold-out set, 35/35, run once (`evidence/industry-eval-after-fix.txt`). The same author wrote the hold-out set shortly before writing the rules, so it is **not fully blind**. A human-labelled sample of real discovered businesses is still needed.
+- **Accessibility:** axe-core reports 0 issues at every impact level, in both themes, on all routes, the drawer, the dialog, a landing page and the unsubscribe page. Automated tools catch only part of WCAG. Manual screen-reader, keyboard and zoom testing has **not** been done, so this is not a WCAG conformance claim.
+- **Cost of wider searches:** tiling means a 50-mile Google search now makes up to 9 requests (about $0.32 at the current list price, up from about $0.035), and a 100-mile search up to 25 requests. Territories up to 30 miles still use one request. The run summary shows the tile count.
+- **Opt-outs whose address is no longer stored anywhere** keep only the old keyed hash. They match only while `DATA_ENCRYPTION_KEY` is unchanged, which is why the key-change check exists. Keep backing up both secrets.
+
+### Still open
+- **QA-016:** scale. P1 only for a multi-customer launch.
+- **MFA:** not implemented.
+- **P3 items:**
+  - QA-018: `npm audit` reports 2 moderate issues (uuid via node-cron)
+  - QA-019: rate limits are in-memory, per instance
+  - QA-021: the Google price is hard-coded
+
+### Go / No-Go after Phase 2
+- **Own use:** GO, unchanged. The secret-backup warning is now less critical, because opt-outs and links survive secret rotation.
+- **Team members:** GO. MFA is recommended before adding many users.
+- **SaaS / white-label:** still NO-GO (reports 07, 08, 10, and QA-016).

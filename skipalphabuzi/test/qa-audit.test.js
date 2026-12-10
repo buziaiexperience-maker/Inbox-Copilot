@@ -180,7 +180,7 @@ test('H1: after an unsubscribe, no further outreach can be approved for that add
   assert.equal(f.calls.length, 0, 'nothing sent after opt-out');
 });
 
-test('H2: unsubscribe links keep working after the session secret is rotated', { todo: 'QA-006' }, () => {
+test('H2: unsubscribe links keep working after the session secret is rotated', () => {
   const token = unsubToken(42, 7);
   const prev = config.sessionSecret;
   config.sessionSecret = 'rotated-secret';
@@ -200,20 +200,29 @@ test('I2: franchise branches at different addresses stay separate records', () =
   assert.notEqual(a.businessId, b.businessId);
 });
 
-test('I3: industry keywords match whole words ("Electric Avenue Hair Salon" is not a contractor)', { todo: 'QA-011' }, () => {
+test('I3: industry keywords match whole words ("Electric Avenue Hair Salon" is not a contractor)', () => {
   assert.notEqual(classify({ name: 'Electric Avenue Hair Salon' }).industry, 'construction');
   assert.notEqual(classify({ name: 'Yellow Cab Taxi Co' }).industry, 'financial');
 });
 
 // ---------------- Geography ----------------
-test('G1: Google Places search covers the requested 50-mile radius', { todo: 'QA-009' }, async () => {
+test('G1: Google Places search covers the requested 50-mile radius', async () => {
   const bodies = [];
   const prev = config.googlePlacesKey; config.googlePlacesKey = 'dummy';
   try {
     await gplaces.search({ center: { lat: 35.77, lng: -78.64 }, radiusMi: 50, industries: ['healthcare'] }, async (_u, init) => { bodies.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ places: [] }) }; });
   } finally { config.googlePlacesKey = prev; }
-  const radiusM = bodies[0].locationRestriction.circle.radius;
-  assert.ok(radiusM >= 50 * 1609.34 * 0.99, `requested 50 mi (80,467 m) but searched ${radiusM} m (${(radiusM / 1609.34).toFixed(1)} mi) with no tiling`);
+  // Every point of the requested 50-mile circle must fall inside at least one circle actually searched
+  // (each within Google's 50 km limit). Sampled on a 2-mile grid plus the boundary.
+  const circles = bodies.map((b) => b.locationRestriction.circle);
+  assert.ok(circles.every((c) => c.radius <= 50000), 'a search exceeds Google\'s 50 km limit');
+  const c0 = { lat: 35.77, lng: -78.64 }, { haversineMi } = await import('../src/geo.js');
+  const pts = [];
+  for (let x = -50; x <= 50; x += 2) for (let y = -50; y <= 50; y += 2) if (Math.hypot(x, y) <= 50) pts.push([x, y]);
+  for (let a = 0; a < 360; a += 5) pts.push([49.9 * Math.cos(a * Math.PI / 180), 49.9 * Math.sin(a * Math.PI / 180)]);
+  const missed = pts.map(([x, y]) => ({ lat: c0.lat + y / 69, lng: c0.lng + x / (69 * Math.cos(c0.lat * Math.PI / 180)) }))
+    .filter((p) => !circles.some((c) => haversineMi(p, { lat: c.center.latitude, lng: c.center.longitude }) * 1609.34 <= c.radius));
+  assert.equal(missed.length, 0, `${missed.length} of ${pts.length} sample points in the 50-mile circle were not searched (searched ${circles.length} circle(s) of ${(circles[0].radius / 1609.34).toFixed(1)} mi)`);
 });
 
 // ---------------- Security ----------------
@@ -289,10 +298,17 @@ test('S8: the login endpoint is rate limited and does not reveal whether an acco
   assert.equal(last.status, 429);
 });
 
-test('S9: HTML responses send a Content-Security-Policy and HSTS', { todo: 'QA-012' }, async () => {
+test('S9: HTML responses send a Content-Security-Policy and HSTS', async () => {
   const res = await fetch(`${base}/`);
-  assert.ok(res.headers.get('content-security-policy'), 'no CSP header');
-  assert.ok(res.headers.get('strict-transport-security'), 'no HSTS header');
+  const csp = res.headers.get('content-security-policy');
+  assert.ok(csp, 'no CSP header');
+  assert.match(csp, /script-src 'self'/);
+  assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/, 'inline scripts must not be allowed wholesale');
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  // HSTS is only honoured on HTTPS responses; in production TLS ends at the proxy, which sets X-Forwarded-Proto.
+  const https = await fetch(`${base}/`, { headers: { 'x-forwarded-proto': 'https' } });
+  assert.match(https.headers.get('strict-transport-security') || '', /max-age=\d{7,}/, 'no HSTS header on HTTPS');
 });
 
 test('S10: public inbound forms store script payloads as inert text', async () => {
@@ -387,4 +403,36 @@ test('I4: the same business seen twice by different providers still merges', () 
   const a = ingestRecord({ name: 'Raleigh Family Dental', lat: 35.80, lng: -78.64, zip: '27605', website: 'https://raleighfamilydental.test', source: 'osm' });
   const b = ingestRecord({ name: 'Raleigh Family Dental PLLC', lat: 35.8001, lng: -78.6401, zip: '27605', website: 'http://www.raleighfamilydental.test/contact', source: 'google_places' });
   assert.equal(a.businessId, b.businessId);
+});
+
+test('H3: an opt-out still blocks sending after the data encryption key changes (QA-020)', async () => {
+  const { stableEmailHash } = await import('../src/security.js');
+  const { isSuppressed } = await import('../src/outreach.js');
+  const e = 'keychange-optout@example.test';
+  // Simulate an entry written under a previous key: its keyed hash no longer matches.
+  run('INSERT INTO suppression(email_hash, stable_hash, reason, source) VALUES (?, ?, ?, ?)', 'hash-under-old-key', stableEmailHash(e), 'unsubscribe link', 'link');
+  assert.equal(isSuppressed(e), true);
+  assert.equal(isSuppressed('someone-else@example.test'), false);
+});
+
+test('H4: older opt-outs are upgraded with the key-independent hash when the address is still stored', async () => {
+  const { encrypt, stableEmailHash } = await import('../src/security.js');
+  const { upgradeSuppression } = await import('../src/privacy.js');
+  const e = 'legacy-optout@example.test';
+  const b = insert('businesses', { name: 'Legacy Opt-out Co', norm_name: 'legacy opt-out co', lat: 35.8, lng: -78.6, zip: '27601' });
+  insert('contacts', { business_id: b, email_enc: encrypt(e), email_hash: emailHash(e), source: 'test fixture' });
+  run('INSERT INTO suppression(email_hash, reason, source) VALUES (?, ?, ?)', emailHash(e), 'legacy', 'user');
+  const res = upgradeSuppression();
+  assert.ok(res.upgraded >= 1);
+  assert.equal(one('SELECT stable_hash FROM suppression WHERE email_hash = ?', emailHash(e)).stable_hash, stableEmailHash(e));
+});
+
+test('H5: unsubscribe links sent by earlier versions still verify; forged tokens do not', async () => {
+  const { verifyUnsubToken } = await import('../src/security.js');
+  const crypto = await import('node:crypto');
+  const legacy = crypto.createHmac('sha256', config.sessionSecret).update('unsub:42:7').digest('base64url').slice(0, 24);
+  assert.equal(verifyUnsubToken(42, 7, legacy), true);
+  assert.equal(verifyUnsubToken(42, 7, unsubToken(42, 7)), true);
+  assert.equal(verifyUnsubToken(42, 7, 'x'.repeat(24)), false);
+  assert.equal(verifyUnsubToken(42, 8, unsubToken(42, 7)), false);
 });

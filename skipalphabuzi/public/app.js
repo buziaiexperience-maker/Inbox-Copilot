@@ -123,13 +123,13 @@ function renderShell() {
     <aside class="side" id="side"><div class="brand"><div class="logo">S</div>SkipAlphaBuzi</div>
       <nav class="nav">${['Work', 'Insights', 'Setup'].map((g) => `<div class="nav-group">${g}</div>${ROUTES.filter((r) => r[3] === g).map(([k, l, i]) => `<a href="#/${k}" data-r="${k}">${icon(i)}<span class="grow">${l}</span>${k === 'today' ? '<span class="nav-count" id="todaycount" hidden></span>' : ''}</a>`).join('')}`).join('')}</nav>
       <div class="foot">${state.meta.ai ? `AI: ${esc(state.meta.model)}` : 'AI: rules mode (no API key)'}<br>Signed in as ${esc(state.me.email)} · ${esc(state.me.role)}<br><a href="#" id="logout">Sign out</a></div></aside>
-    <div class="main"><div class="top">
+    <div class="main"><header class="top">
       <button class="icon-btn burger" id="burger" aria-label="Menu">${icon('menu')}</button>
       <div class="search">${icon('search')}<input type="text" id="gsearch" placeholder="Search prospects, ZIPs, industries…" aria-label="Search prospects"></div>
       ${state.meta.demo ? '<span class="badge demo">DEMO WORKSPACE</span>' : ''}
       <div class="right row"><div style="position:relative"><button class="icon-btn" id="bell" aria-label="Notifications">${icon('bell')}<span class="dot-count" id="ncount" hidden></span></button><div class="notif-pop" id="npop" hidden></div></div>
-      <button class="icon-btn" id="theme" aria-label="Toggle dark mode">${icon('moon')}</button></div></div>
-      <div class="page" id="page"></div></div></div>
+      <button class="icon-btn" id="theme" aria-label="Toggle dark mode">${icon('moon')}</button></div></header>
+      <main class="page" id="page"></main></div></div>
     <div class="scrim" id="scrim"></div><aside class="drawer" id="drawer" aria-label="Prospect intelligence"></aside>
     <button class="fab" id="fab" aria-label="Open AI sales assistant">${icon('spark')}</button>
     <section class="assistant" id="asst" aria-label="AI sales assistant"></section>`;
@@ -158,6 +158,17 @@ async function loadNotifs() {
 }
 
 const VIEWS = {};
+// Scrollable tables must be reachable by keyboard; unlabeled controls get a name from their placeholder or first option.
+function a11yPass(root) {
+  $$('.tbl-wrap', root).forEach((el) => { if (!el.hasAttribute('tabindex')) { el.tabIndex = 0; el.setAttribute('role', 'region'); el.setAttribute('aria-label', el.closest('.card')?.querySelector('h2')?.textContent || 'Table'); } });
+  $$('input, select, textarea', root).forEach((el) => {
+    if (el.type === 'hidden' || el.getAttribute('aria-label') || el.closest('label') || (el.id && root.querySelector(`label[for="${el.id}"]`))) return;
+    const name = el.placeholder || el.name || el.id;
+    if (name) el.setAttribute('aria-label', name.replace(/[-_]/g, ' '));
+  });
+  $$('th', root).forEach((th) => { if (!th.textContent.trim() && !th.querySelector('.sr-only')) th.innerHTML += '<span class="sr-only">Actions</span>'; });
+}
+
 async function route() {
   const r = (location.hash.replace(/^#\/?/, '').split('?')[0] || 'today');
   state.route = VIEWS[r] ? r : 'today';
@@ -165,7 +176,7 @@ async function route() {
   $('#side').classList.remove('on');
   const page = $('#page');
   page.innerHTML = '<div class="skeleton"></div>';
-  try { await VIEWS[state.route](page); tickClocks(); } catch (e) { if (e.message !== 'Signed out') page.innerHTML = `<div class="callout err">${esc(e.message)}</div>`; }
+  try { await VIEWS[state.route](page); tickClocks(); a11yPass(page); } catch (e) { if (e.message !== 'Signed out') page.innerHTML = `<div class="callout err">${esc(e.message)}</div>`; }
 }
 window.addEventListener('hashchange', route);
 
@@ -193,7 +204,7 @@ VIEWS.dashboard = async (page) => {
     ${kpi('Total discovered leads', fmt(k.totalLeads), `${fmt(k.newToday)} new today`, 'hero')}
     ${kpi('Qualified prospects', fmt(k.qualified), `${pct(k.totalLeads ? Math.round((k.qualified / k.totalLeads) * 1000) / 10 : null)} of discovered`)}
     ${kpi('Hot / warm leads', `${fmt(k.hot)} / ${fmt(k.warm)}`, 'Requires intent or engagement evidence')}
-    ${d.speedToLead ? kpi('Median first response', fmtMin(d.speedToLead.medianMinutes), d.speedToLead.overdueNow ? `<span style="color:var(--bad)">${d.speedToLead.overdueNow} overdue now</span>` : `${d.speedToLead.openNow} waiting · <a href="#/speed">queue →</a>`) : ''}
+    ${d.speedToLead ? kpi('Median first response', fmtMin(d.speedToLead.medianMinutes), d.speedToLead.overdueNow ? `<span style="color:var(--bad-ink)">${d.speedToLead.overdueNow} overdue now</span>` : `${d.speedToLead.openNow} waiting · <a href="#/speed">queue →</a>`) : ''}
     ${d.speedToLead ? kpi('Responded within target', pct(d.speedToLead.metRate), `${fmt(d.speedToLead.judged)} response deadlines`) : ''}
     ${kpi('Outreach response rate', pct(k.responseRate), `${fmt(k.outreachSent)} sent`)}
     ${kpi('Appointment booking rate', pct(k.bookingRate), `${fmt(k.meetings)} meetings booked`)}
@@ -420,7 +431,7 @@ VIEWS.health = async (page) => {
     <div class="card span-7"><header><h2>Recent bounces & complaints</h2></header>${d.recent.length ? `<div class="tbl-wrap"><table><tr><th>Prospect</th><th>Message</th><th>What happened</th><th>When</th></tr>${d.recent.map((r) => `<tr class="click" data-lead="${r.lead_id}"><td>${esc(r.name)} ${demoBadge(r.is_demo)}</td><td class="tiny">${esc(r.subject)}</td><td>${deliveryBadge(r)}</td><td class="tiny">${ago(r.complained_at || r.bounced_at)}</td></tr>`).join('')}</table></div>` : '<div class="empty">None — nice.</div>'}</div>
     <div class="card span-5"><header><h2>Connect delivery events</h2></header>
       <p class="tiny">Sending via <b>${d.provider === 'resend' ? 'Resend' : 'your own mailbox (manual)'}</b>. To receive bounces and complaints automatically, add this webhook in your email provider:</p>
-      <input type="text" readonly value="${esc(d.webhook.url)}" style="width:100%">
+      <input type="text" readonly value="${esc(d.webhook.url)}" style="width:100%" aria-label="Webhook address">
       <p class="tiny muted">Resend: subscribe to <i>email.delivered, email.bounced, email.complained</i> and set <code>RESEND_WEBHOOK_SECRET</code> (${d.webhook.signed ? 'configured ✓' : 'not set'}). Other tools: POST <code>{ "event": "bounce" | "complaint" | "delivered", "email": "...", "bounceType": "hard" | "soft" }</code> with the <code>x-api-key</code> header (${d.webhook.apiKey ? 'configured ✓' : 'set INGEST_API_KEY'}).</p></div>
   </div>`;
   bindDemoSeg(() => VIEWS.health(page));
@@ -460,7 +471,7 @@ VIEWS.today = async (page) => {
     ${can('manager') ? `<div class="right seg" id="scopeseg"><button data-s="mine" class="${scope === 'mine' ? 'on' : ''}">My work</button><button data-s="team" class="${scope === 'team' ? 'on' : ''}">Whole team</button></div>` : ''}</div>
     ${d.alerts.map((a) => `<div class="callout ${a.tone}" style="margin-bottom:12px">${esc(a.text)} ${a.link ? `<a href="${a.link}">Fix →</a>` : ''}</div>`).join('')}
     ${d.groups.length ? d.groups.map((g) => `<section class="card today-group" style="margin-bottom:14px;border-left:3px solid ${tone[g.tone]}">
-      <header><h2>${esc(g.title)}</h2><span class="nav-count" style="background:${tone[g.tone]}">${g.count}</span><span class="sub">${esc(g.hint)}</span></header>
+      <header><h2>${esc(g.title)}</h2><span class="nav-count" style="background:color-mix(in srgb, ${tone[g.tone]} 16%, transparent);color:color-mix(in srgb, ${tone[g.tone]} 65%, var(--text))">${g.count}</span><span class="sub">${esc(g.hint)}</span></header>
       ${g.items.map((it) => `<div class="today-item">
         <div class="grow" style="min-width:0"><div class="row" style="gap:6px"><a href="#" data-lead="${it.leadId || ''}"><b>${esc(it.name)}</b></a>${demoBadge(it.isDemo)}${it.cls ? clsBadge(it.cls) : ''}${it.due ? clock(it.due) : ''}${it.score != null ? `<span class="tiny muted">score ${it.score}</span>` : ''}</div>
           <div class="tiny muted" style="margin-top:2px;overflow-wrap:anywhere">${esc(it.detail || '')}${it.at ? ` · ${ago(it.at)}` : ''}</div></div>
@@ -490,7 +501,7 @@ VIEWS.speed = async (page) => {
   page.innerHTML = `${demoBanner(st.includesDemo || q.open.some((r) => r.is_demo))}
   <div class="page-head"><div><h1>Speed to lead</h1><p>Bookings, consultation requests, form fills and positive replies start a response clock. The lead is assigned automatically; missing the deadline alerts managers.</p></div><div class="right row">${demoFilter()}</div></div>
   <div class="kpis">
-    ${kpiCard('Waiting for a response', fmt(q.open.length), overdue ? `<span style="color:var(--bad)">${overdue} overdue</span>` : 'none overdue', overdue ? '' : 'hero')}
+    ${kpiCard('Waiting for a response', fmt(q.open.length), overdue ? `<span style="color:var(--bad-ink)">${overdue} overdue</span>` : 'none overdue', overdue ? '' : 'hero')}
     ${kpiCard('Median first response', fmtMin(st.medianMinutes), st.p90Minutes != null ? `90% answered within ${fmtMin(st.p90Minutes)}` : 'No responses yet')}
     ${kpiCard('Responded within target', pct(st.metRate), `${fmt(st.judged)} deadlines closed or overdue`)}
     ${kpiCard('Response clocks started', fmt(st.total), 'All time')}
@@ -776,7 +787,7 @@ VIEWS.pipeline = async (page) => {
     <div class="kanban">${d.columns.map((c) => `<div class="col" data-stage="${c.key}"><header><b class="tiny">${esc(c.label)}</b><span class="cnt">${c.count}</span><span class="val">${c.value ? money(c.value) : ''}</span></header>
       <div class="cards">${c.items.map((i) => `<div class="kcard ${i.stalled ? 'stalled' : ''}" draggable="${can('rep')}" data-id="${i.id}" data-lead="${i.id}">
         <div class="row"><div class="nm grow">${esc(i.name)}</div>${scoreRing(i.score, i.class)}</div>
-        <div class="row" style="margin:4px 0">${clsBadge(i.class)}${demoBadge(i.is_demo)}${i.sla_due ? clock(i.sla_due) : ''}${i.stalled ? '<span class="badge" style="color:var(--warn)">⚠ Stalled</span>' : ''}${i.stage_locked ? '<span class="badge neutral">📌</span>' : ''}</div>
+        <div class="row" style="margin:4px 0">${clsBadge(i.class)}${demoBadge(i.is_demo)}${i.sla_due ? clock(i.sla_due) : ''}${i.stalled ? '<span class="badge" style="color:var(--warn-ink)">⚠ Stalled</span>' : ''}${i.stage_locked ? '<span class="badge neutral">📌</span>' : ''}</div>
         <div class="meta">${esc(i.industry)} · ${esc(i.city || i.zip || '')}${i.value ? ` · ${money(i.value)}` : ''}</div><div class="meta" style="margin-top:4px">${esc((i.next_action || '').slice(0, 90))}</div>${can('rep') ? `<button class="btn sm ghost kmove" data-move="${i.id}" data-name="${esc(i.name)}" data-stage="${i.stage}" data-value="${i.value || ''}">Move to…</button>` : ''}</div>`).join('')}
         ${c.count > c.items.length ? `<div class="tiny muted" style="text-align:center">+${c.count - c.items.length} more · use Prospects filter</div>` : ''}</div></div>`).join('')}</div>`;
   bindDemoSeg(() => VIEWS.pipeline(page));
@@ -826,7 +837,7 @@ VIEWS.map = async (page) => {
   const g = await api(`/api/geo?${new URLSearchParams(Object.entries({ demo: f.demo, industry: f.mapIndustry || '' }).filter(([, v]) => v))}`);
   page.innerHTML = `${demoBanner(g.includesDemo)}
     <div class="page-head"><div><h1>Geographic intelligence</h1><p>Lead density, opportunity clusters, territory performance and underserved ZIPs.</p></div>
-      <div class="right row"><select id="mind">${industryOpts(f.mapIndustry)}</select><div class="seg" id="mlayer"><button data-l="points" class="on">Leads</button><button data-l="heat">Density heatmap</button><button data-l="clusters">Opportunity clusters</button></div>${demoFilter()}</div></div>
+      <div class="right row"><select id="mind" aria-label="Industry shown on the map">${industryOpts(f.mapIndustry)}</select><div class="seg" id="mlayer"><button data-l="points" class="on">Leads</button><button data-l="heat">Density heatmap</button><button data-l="clusters">Opportunity clusters</button></div>${demoFilter()}</div></div>
     <div class="bento"><div class="card span-8" style="padding:8px;align-self:start"><div id="map" role="application" aria-label="Lead map"></div>
       <div class="map-legend" style="padding:8px 6px 2px">${['hot', 'warm', 'cold', 'low'].map((c) => `<span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--${c});margin-right:5px"></i>${c}</span>`).join('')}<span class="right">Map data © OpenStreetMap contributors</span></div></div>
     <div class="span-4 stack">
@@ -999,7 +1010,7 @@ VIEWS.settings = async (page) => {
         ${Object.entries(state.meta.signalTypes).filter(([, v]) => ['verified_intent', 'engagement'].includes(v.category)).map(([k, v]) => `<label class="f">${esc(v.label)} (min)<input type="number" min="1" max="10080" data-sla-target="${k}" value="${s.sla.targets[k] ?? ''}" placeholder="not timed" ${can('admin') ? '' : 'disabled'}></label>`).join('')}
       </div>
       <h3 style="margin-top:14px">Business hours</h3>
-      <div class="row" style="margin-top:6px"><select id="bh-enabled" ${can('admin') ? '' : 'disabled'}><option value="false">Clock runs 24/7</option><option value="true" ${s.sla.businessHours.enabled ? 'selected' : ''}>Count business hours only</option></select>
+      <div class="row" style="margin-top:6px"><select id="bh-enabled" aria-label="Business hours for response deadlines" ${can('admin') ? '' : 'disabled'}><option value="false">Clock runs 24/7</option><option value="true" ${s.sla.businessHours.enabled ? 'selected' : ''}>Count business hours only</option></select>
         <input type="number" id="bh-start" min="0" max="23" value="${s.sla.businessHours.start}" style="width:70px" aria-label="Start hour"> to <input type="number" id="bh-end" min="1" max="24" value="${s.sla.businessHours.end}" style="width:70px" aria-label="End hour"> <span class="tiny muted">hours in ${esc(state.meta.tz)} (server TZ setting)</span></div>
       <div class="chips" style="margin-top:8px">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((dname, i) => `<label class="chip ${s.sla.businessHours.days.includes(i) ? 'on' : ''}"><input type="checkbox" data-bh-day="${i}" ${s.sla.businessHours.days.includes(i) ? 'checked' : ''} hidden ${can('admin') ? '' : 'disabled'}>${dname}</label>`).join('')}</div>
       <h3 style="margin-top:14px">Auto-assign new leads to</h3>
@@ -1011,13 +1022,13 @@ VIEWS.settings = async (page) => {
       <div class="tiny muted">${s.sla.autoAck.approvedAt ? `Approved by ${esc(s.sla.autoAck.approvedByEmail || 'admin')} on ${day(s.sla.autoAck.approvedAt)}. Saving again re-approves.` : 'Not yet approved — saving as an admin approves the template.'}</div>
       ${can('admin') ? '<button class="btn primary" id="save-sla" style="margin-top:12px">Save speed-to-lead settings</button>' : ''}</div>
     <div class="card span-6"><header><h2>Integrations</h2></header><table>${state.meta.integrations.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.use)}</div></td><td><span class="badge ${/connected|enabled|available/.test(i.status) ? 'ok' : 'neutral'}">${esc(i.status)}</span></td><td class="tiny muted">${esc(i.env)}</td></tr>`).join('')}</table></div>
-    <div class="card span-6"><header><h2>Website embed (B12 or any site)</h2></header><p class="tiny muted">Paste into a B12 "Custom code / HTML" block. Forms post to this server; leads are enriched and routed automatically. Landing pages: <a href="/l/healthcare/27610" target="_blank">/l/healthcare/27610</a></p><textarea rows="4" readonly>${esc(embed)}</textarea>
+    <div class="card span-6"><header><h2>Website embed (B12 or any site)</h2></header><p class="tiny muted">Paste into a B12 "Custom code / HTML" block. Forms post to this server; leads are enriched and routed automatically. Landing pages: <a href="/l/healthcare/27610" target="_blank">/l/healthcare/27610</a></p><textarea rows="4" readonly aria-label="Website embed code">${esc(embed)}</textarea>
       <h3 style="margin-top:12px">Import / export</h3><div class="row"><a class="btn sm" href="/api/export/leads.csv">Export leads CSV</a>${can('manager') ? '<label class="btn sm">Import CSV<input type="file" id="csvf" accept=".csv" hidden></label>' : ''}</div><p class="tiny muted">CSV columns: name, address, city, state, zip, phone, website, email, industry, naics, lat, lng. Only import data you're licensed to use.</p></div>
     <div class="card span-6"><header><h2>Your account</h2></header><p class="tiny muted">Signed in as ${esc(state.me.email)} (${esc(state.me.role)}). Changing your password signs you out on every other device.</p>
       <button class="btn sm" id="mypw">Change my password</button></div>
     ${can('admin') ? `<div class="card span-6"><header><h2>Users & roles</h2></header><div class="tbl-wrap"><table>${users.map((u) => `<tr class="${u.disabled_at ? 'muted' : ''}"><td>${esc(u.email)}${u.disabled_at ? ' <span class="badge">disabled</span>' : ''}</td><td>${esc(u.role)}</td><td class="tiny muted">${day(u.created_at)}</td>
         <td class="tiny">${u.id === state.me.id ? '<span class="muted">you</span>' : `${u.disabled_at ? `<button class="btn sm" data-uenable="${u.id}">Enable</button>` : `<button class="btn sm danger" data-udisable="${u.id}" data-email="${esc(u.email)}">Disable</button>`} <button class="btn sm" data-upw="${u.id}" data-email="${esc(u.email)}">Reset password</button>`}</td></tr>`).join('')}</table></div>
-      <form id="uf" class="form-grid" style="margin-top:10px"><input type="email" name="email" placeholder="email" required><input type="text" name="name" placeholder="name"><select name="role"><option>rep</option><option>manager</option><option>viewer</option><option>admin</option></select><input type="password" name="password" placeholder="password (10+ chars)" required minlength="10"><button class="btn sm primary">Add user</button></form></div>
+      <form id="uf" class="form-grid" style="margin-top:10px"><input type="email" name="email" placeholder="email" required><input type="text" name="name" placeholder="name"><select name="role" aria-label="Role"><option>rep</option><option>manager</option><option>viewer</option><option>admin</option></select><input type="password" name="password" placeholder="password (10+ chars)" required minlength="10"><button class="btn sm primary">Add user</button></form></div>
     <div class="card span-6"><header><h2>Audit log</h2></header><div class="tbl-wrap" style="max-height:300px"><table>${audit.map((a) => `<tr><td class="tiny">${ago(a.at)}</td><td class="tiny">${esc(a.email || 'system')}</td><td class="tiny">${esc(a.action)}</td><td class="tiny muted">${esc(a.entity_id || '')}</td></tr>`).join('')}</table></div></div>` : ''}
   </div>`;
   const collect = (g) => {

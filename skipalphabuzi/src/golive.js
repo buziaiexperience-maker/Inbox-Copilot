@@ -1,5 +1,6 @@
 // "Go live" checklist: everything a real (non-demo) deployment needs, with the current status
 // and the exact fix for each item. Read-only; nothing here changes settings.
+import { keyStatus } from './privacy.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, aiAvailable } from './config.js';
@@ -32,6 +33,8 @@ export function setupStatus() {
   add('storage', 'Platform', 'Permanent storage', st.status, st.detail, st.fix);
   add('session', 'Platform', 'Session secret', process.env.SESSION_SECRET ? 'pass' : 'warn', process.env.SESSION_SECRET ? 'Set.' : 'Not set — everyone is signed out on each restart.', 'Add SESSION_SECRET (Render › Environment › Generate).');
   add('datakey', 'Platform', 'Encryption key for contact data', config.dataKey ? 'pass' : 'warn', config.dataKey ? 'Set — contact emails and phones are encrypted with your key.' : 'Not set — a key file is created next to the data instead.', 'Add DATA_ENCRYPTION_KEY (Render › Environment › Generate) before adding real contacts, and keep a copy somewhere safe.');
+  const ks = keyStatus();
+  if (ks.changed) add('datakey_changed', 'Platform', 'Encryption key unchanged', 'fail', `DATA_ENCRYPTION_KEY is not the key this data was saved with: contact emails can't be read and ${ks.keyOnlyOptOuts} older opt-out(s) can't be matched.`, 'Set DATA_ENCRYPTION_KEY back to its previous value (from your password manager) and redeploy.');
   const pub = config.publicBaseUrl;
   add('url', 'Platform', 'Public web address', /localhost|127\.0\.0\.1/.test(pub) ? 'fail' : 'pass', pub, 'Set PUBLIC_BASE_URL to your Render address (e.g. https://your-service.onrender.com) — unsubscribe links in emails use it.');
   const admin = one(`SELECT email FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`);

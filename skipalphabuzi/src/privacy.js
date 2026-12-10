@@ -1,6 +1,6 @@
 // Personal data handling for inbound form submissions and erasure ("forget me") requests.
 import { all, one, run, insert, now } from './db.js';
-import { encrypt, decrypt, emailHash, normEmail } from './security.js';
+import { encrypt, decrypt, emailHash, normEmail, stableEmailHash, dataKeyFingerprint } from './security.js';
 
 /** Inbound form payloads hold name, email and phone, so they are stored encrypted. */
 export const sealPayload = (payload) => encrypt(JSON.stringify(payload));
@@ -20,6 +20,33 @@ export function sealLegacyPayloads() {
     n++;
   }
   return n;
+}
+
+/**
+ * Give older suppression entries the key-independent hash, using contacts and form submissions
+ * that still hold the address. Entries whose address is no longer stored anywhere keep only the
+ * keyed hash, which is why the data key must never change (see keyStatus).
+ */
+export function upgradeSuppression() {
+  const rows = all('SELECT email_hash FROM suppression WHERE stable_hash IS NULL');
+  if (!rows.length) return { upgraded: 0, keyOnly: 0 };
+  const byHash = new Map();
+  for (const c of all('SELECT email_hash, email_enc FROM contacts WHERE email_hash IS NOT NULL AND email_enc IS NOT NULL')) {
+    try { byHash.set(c.email_hash, decrypt(c.email_enc)); } catch { /* unreadable with the current key */ }
+  }
+  for (const r of all('SELECT payload FROM inbound_submissions')) { const p = openPayload(r.payload); if (p?.email) byHash.set(emailHash(p.email), p.email); }
+  let upgraded = 0;
+  for (const r of rows) { const e = byHash.get(r.email_hash); if (e) { run('UPDATE suppression SET stable_hash = ? WHERE email_hash = ?', stableEmailHash(e), r.email_hash); upgraded++; } }
+  return { upgraded, keyOnly: rows.length - upgraded };
+}
+
+/** Detect a changed DATA_ENCRYPTION_KEY: stored contacts become unreadable and old opt-outs may stop matching. */
+export function keyStatus() {
+  const fp = dataKeyFingerprint();
+  const stored = one(`SELECT value FROM secrets WHERE key = 'data_key_fingerprint'`)?.value;
+  if (!stored) { run(`INSERT INTO secrets(key, value) VALUES ('data_key_fingerprint', ?)`, fp); return { changed: false, keyOnlyOptOuts: 0 }; }
+  const keyOnlyOptOuts = one('SELECT COUNT(*) n FROM suppression WHERE stable_hash IS NULL').n;
+  return { changed: stored !== fp, keyOnlyOptOuts };
 }
 
 const digits = (s) => String(s || '').replace(/\D/g, '');

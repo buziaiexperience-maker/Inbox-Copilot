@@ -1,6 +1,6 @@
 // Bootstrap: admin user, default ICPs/territories, and (DEMO=1 only) a clearly labeled
 // synthetic history so every screen has something to show. Demo rows carry is_demo = 1.
-import { sealLegacyPayloads } from './privacy.js';
+import { sealLegacyPayloads, upgradeSuppression, keyStatus } from './privacy.js';
 import { all, getSettings, insert, one, run, saveSetting } from './db.js';
 import { config } from './config.js';
 import { hashPassword, verifyPassword } from './security.js';
@@ -67,6 +67,9 @@ export function ensureAdmin() {
 export function ensureDefaults() {
   const sealed = sealLegacyPayloads();
   if (sealed) console.log(`Privacy: encrypted ${sealed} stored form submission(s) that older versions kept as plain text.`);
+  const ks = keyStatus();
+  if (ks.changed) console.warn(`WARNING: DATA_ENCRYPTION_KEY differs from the key this database was created with. Stored contact emails can't be read, and ${ks.keyOnlyOptOuts} older opt-out(s) can no longer be matched. Restore the previous key.`);
+  else { const up = upgradeSuppression(); if (up.upgraded) console.log(`Opt-outs: ${up.upgraded} made independent of the encryption key.`); }
   if (!one('SELECT 1 FROM icps')) {
     insert('icps', { name: 'Local service SMBs needing AI automation', product: 'AI automation & online booking', description: 'Owner-led service businesses with front-office load',
       industries: ['healthcare', 'construction', 'beauty', 'automotive', 'legal', 'real_estate'], min_employees: 3, max_employees: 150, needs: ['no_online_booking', 'website_not_mobile', 'website_outdated', 'hiring', 'operational_challenge'], max_distance_mi: 50, deal_value: 6500 });

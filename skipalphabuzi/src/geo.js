@@ -11,6 +11,27 @@ export function haversineMi(a, b) {
   return 2 * R_MI * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/**
+ * Cover a circle of radiusMi with smaller circles of at most tileMi, for providers that cap the
+ * search radius. Tiles sit on a square grid with spacing tileMi*sqrt(2), so neighbouring tiles
+ * overlap enough to leave no gaps; tiles whose square misses the circle are dropped.
+ */
+export function tileCircle(center, radiusMi, tileMi) {
+  if (radiusMi <= tileMi) return [{ center, radiusMi }];
+  const step = tileMi * Math.SQRT2, half = step / 2;
+  const n = Math.ceil(radiusMi / step + 0.5);
+  const milesPerLng = 69.0 * Math.max(0.01, Math.cos(rad(center.lat)));
+  const tiles = [];
+  for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+    const x = i * step, y = j * step;
+    // Closest point of this tile's square to the centre: keep the tile if it is inside the circle.
+    const cx = Math.max(Math.abs(x) - half, 0), cy = Math.max(Math.abs(y) - half, 0);
+    if (Math.hypot(cx, cy) > radiusMi) continue;
+    tiles.push({ center: { lat: center.lat + y / 69.0, lng: center.lng + x / milesPerLng }, radiusMi: tileMi });
+  }
+  return tiles;
+}
+
 /** Bounding box used as an index-friendly pre-filter before the exact distance check. */
 export function bbox({ lat, lng }, radiusMi) {
   const dLat = radiusMi / 69.0;
