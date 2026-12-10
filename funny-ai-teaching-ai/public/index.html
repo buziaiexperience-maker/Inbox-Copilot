@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Funny AI Teaching AI</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">🤖🎓</span>
+      <div>
+        <h1>Funny AI Teaching AI</h1>
+        <p class="sub">Comedy explainer scripts for faceless YouTube videos</p>
+      </div>
+    </div>
+    <span id="mode" class="mode"></span>
+  </header>
+
+  <main class="layout">
+    <section class="panel form-panel">
+      <form id="form">
+        <label>Topic
+          <input id="topic" name="topic" maxlength="200" required placeholder="e.g. How Wi-Fi works, Black holes, Compound interest">
+        </label>
+        <label>Length <select name="length" id="length"></select></label>
+        <div class="row">
+          <label>Audience <select name="audience" id="audience"></select></label>
+          <label>Humor style <select name="humor" id="humor"></select></label>
+        </div>
+        <div class="row">
+          <label>Teacher AI <input name="teacher" id="teacher" maxlength="40"></label>
+          <label>Student AI <input name="student" id="student" maxlength="40"></label>
+        </div>
+        <label>Notes for the writer (optional)
+          <textarea name="notes" maxlength="500" rows="3" placeholder="Running gags, things to cover, a call to action…"></textarea>
+        </label>
+        <button id="go" type="submit">Write the script</button>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </form>
+
+      <div class="history">
+        <h2>Recent scripts</h2>
+        <ul id="history"></ul>
+      </div>
+    </section>
+
+    <section class="panel out-panel" id="out" hidden>
+      <div class="out-head">
+        <h2 id="title"></h2>
+        <p id="meta" class="meta"></p>
+        <div class="actions">
+          <button type="button" data-dl="txt">Voiceover .txt</button>
+          <button type="button" data-dl="srt">Captions .srt</button>
+          <button type="button" data-dl="json">Full .json</button>
+        </div>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="script" aria-selected="true">Script</button>
+        <button role="tab" data-tab="production">Production</button>
+        <button role="tab" data-tab="youtube">YouTube</button>
+        <button role="tab" data-tab="shorts">Shorts</button>
+      </nav>
+      <div id="tab-script" class="tab"></div>
+      <div id="tab-production" class="tab" hidden></div>
+      <div id="tab-youtube" class="tab" hidden></div>
+      <div id="tab-shorts" class="tab" hidden></div>
+    </section>
+
+    <section class="panel empty" id="empty">
+      <p class="big">🤖 ➜ 🤖</p>
+      <p>Pick a topic. One AI explains it, the other gets it hilariously wrong, and you get a ready-to-produce video: voiceover lines, b-roll and image prompts, sound effects, titles, description, tags, a thumbnail idea and a Shorts cut.</p>
+    </section>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

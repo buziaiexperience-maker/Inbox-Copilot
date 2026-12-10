@@ -1,0 +1,14 @@
+# Funny AI Teaching AI on Render. Root directory for this service: funny-ai-teaching-ai
+# Set ANTHROPIC_API_KEY in the Render dashboard for live scripts; without it the app runs in demo mode.
+services:
+  - type: web
+    name: funny-ai-teaching-ai
+    runtime: docker
+    plan: free
+    rootDir: funny-ai-teaching-ai
+    healthCheckPath: /healthz
+    envVars:
+      - key: GEN_PER_IP_HOUR
+        value: "10"
+      - key: ANTHROPIC_API_KEY
+        sync: false

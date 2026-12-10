@@ -1,0 +1,21 @@
+{
+  "name": "funny-ai-teaching-ai",
+  "version": "0.1.0",
+  "description": "Funny AI Teaching AI: writes comedy explainer scripts for faceless YouTube videos, where one AI character teaches another.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "demo": "MOCK=1 node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.60.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0"
+  }
+}

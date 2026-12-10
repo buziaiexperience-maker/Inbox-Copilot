@@ -1,6 +1,8 @@
 # Inbox Copilot
 
 > **New in this repo:** [SkipAlphaBuzi](skipalphabuzi/) — an AI-powered hyperlocal lead generation and sales intelligence platform (separate app in `skipalphabuzi/`).
+>
+> **Also new:** [Funny AI Teaching AI](funny-ai-teaching-ai/) — writes comedy explainer scripts for faceless YouTube videos, where one AI teaches another (separate app in `funny-ai-teaching-ai/`).
 
 **An AI assistant for busy inboxes. It reads every inbound email, sorts it, drafts a reply using your own pricing and policies, and waits for you to approve.**
 
