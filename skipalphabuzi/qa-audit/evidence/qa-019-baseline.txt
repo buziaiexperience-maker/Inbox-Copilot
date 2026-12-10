@@ -1,0 +1,20 @@
+not ok 41 - S13: repeated failed sign-ins lock that account for a while, even from many addresses (QA-019) # TODO QA-019
+  ---
+  error: |-
+    correct password accepted after 10 failures from spread-out addresses
+    
+    200 !== 429
+    
+  name: 'AssertionError'
+  expected: 429
+  actual: 200
+--
+not ok 42 - S14: sign-in limits are shared between app instances and survive a restart (QA-019) # TODO QA-019
+  ---
+  error: |-
+    a second instance (or a restarted one) starts with a fresh limit
+    
+    401 !== 429
+    
+  name: 'AssertionError'
+  expected: 429

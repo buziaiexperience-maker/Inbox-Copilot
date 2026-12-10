@@ -101,7 +101,31 @@ export const stableEmailHash = (e) => crypto.createHmac('sha256', appSecret('sup
 /** Fingerprint of the current data key, to detect when it was changed. */
 export const dataKeyFingerprint = () => crypto.createHmac('sha256', dataKey()).update('skipalphabuzi:key-check').digest('hex').slice(0, 32);
 
-// --- sliding-window rate limiter ---
+// --- rate limits stored in the database (shared across processes, survive restarts) ---
+let pruneCounter = 0;
+export function hitCount(bucket, windowMs) {
+  return one('SELECT COUNT(*) n FROM rate_hits WHERE bucket = ? AND at > ?', bucket, Date.now() - windowMs).n;
+}
+export function recordHit(bucket) {
+  run('INSERT INTO rate_hits(bucket, at) VALUES (?, ?)', bucket, Date.now());
+  if (++pruneCounter % 500 === 0) run('DELETE FROM rate_hits WHERE at < ?', Date.now() - 86400e3);
+}
+export const clearHits = (bucket) => run('DELETE FROM rate_hits WHERE bucket = ?', bucket);
+export function persistentRateLimiter({ name, windowMs, max, key = (req) => req.ip }) {
+  return (req, res, next) => {
+    const bucket = `${name}:${key(req)}`;
+    if (hitCount(bucket, windowMs) >= max) {
+      res.set('Retry-After', Math.ceil(windowMs / 1000));
+      return res.status(429).json({ error: 'Too many requests — slow down and try again shortly.' });
+    }
+    recordHit(bucket);
+    next();
+  };
+}
+/** Bucket for per-account sign-in failures; keyed by a hash so addresses are not stored. */
+export const accountBucket = (email) => `login-acct:${crypto.createHmac('sha256', appSecret('ratelimit')).update(normEmail(email)).digest('hex').slice(0, 32)}`;
+
+// --- in-memory sliding-window rate limiter (per process; used for high-volume per-user API limits) ---
 export function rateLimiter({ windowMs, max, key = (req) => req.ip }) {
   const hits = new Map();
   return (req, res, next) => {

@@ -20,6 +20,6 @@
     "express": "^4.22.3",
     "leaflet": "^1.9.4",
     "leaflet.heat": "^0.2.0",
-    "node-cron": "^3.0.3"
+    "node-cron": "^4.6.0"
   }
 }

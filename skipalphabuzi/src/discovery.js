@@ -209,7 +209,7 @@ export async function discover({ territory = null, area = null, industries = [],
       let recs;
       try { recs = await p.search({ center: s.center, radiusMi: s.radiusMi, industries: inds, limit: Math.max(60, target * 3) }, fetchImpl); }
       catch (e) { stats.errors.push(`${p.name}: ${e.message}`); continue; }
-      if (p.name === 'google_places' && recs.requests) insert('costs', { category: 'data_provider', source: 'google_places', amount: recs.requests * gplaces.COST_PER_REQUEST, note: `Google Places ×${recs.requests}` });
+      if (p.name === 'google_places' && recs.requests) insert('costs', { category: 'data_provider', source: 'google_places', amount: recs.requests * gplaces.costPerRequest(), note: `Google Places ×${recs.requests} at $${gplaces.costPerRequest()}/request (estimate; set in Settings › Automation)` });
       stats.providers.push({ provider: p.name, results: recs.length, server: recs.server });
       if (recs.notes) stats.notes = [...(stats.notes || []), ...recs.notes];
       for (const rec of recs) {

@@ -4,11 +4,17 @@
 import { config } from '../config.js';
 import { INDUSTRIES, industryLabel } from '../industries.js';
 import { tileCircle } from '../geo.js';
+import { getSettings } from '../db.js';
 
 export const name = 'google_places';
 export const label = 'Google Places API (New)';
 export const available = () => Boolean(config.googlePlacesKey);
-export const COST_PER_REQUEST = 0.035; // USD, Nearby/Text Search (Pro fields), list price — verify against your billing
+export const COST_PER_REQUEST = 0.035; // default only: USD, Nearby/Text Search (Pro fields) list price
+/** Price used for cost tracking: Settings › Automation (googleCostPerRequest), falling back to the list price. */
+export function costPerRequest() {
+  const v = Number(getSettings().automation?.googleCostPerRequest);
+  return Number.isFinite(v) && v >= 0 ? v : COST_PER_REQUEST;
+}
 const FIELDS = 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.websiteUri,places.nationalPhoneNumber,places.businessStatus,places.addressComponents,places.primaryTypeDisplayName';
 
 export function parse(p) {

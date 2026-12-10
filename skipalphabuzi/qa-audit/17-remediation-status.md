@@ -1,6 +1,6 @@
-# 17 — Remediation status (Phases 1 and 2, 2026-12-10)
+# 17 — Remediation status (Phases 1–3, 2026-12-10)
 
-> **Phase 2 update:** see "Phase 2 (P2 defects)" at the end. Current result: `npm test` = **104 tests, 104 pass, 0 fail, 0 todo**; root tests 5/5 (`evidence/tests-after-p2.txt`). The Phase 1 table below is kept as recorded; rows marked Open there are updated in the Phase 2 section.
+> **Latest:** see "Phase 3 (P3 defects)" at the end. Current result: `npm test` = **107 tests, 107 pass, 0 fail, 0 todo**; root tests 5/5 (`evidence/tests-after-p3.txt`); `npm audit`: 0 vulnerabilities. The Phase 1 table below is kept as recorded; rows marked Open there are updated in the Phase 2 section.
 
 The owner authorised fixing the P1 defects and merging them. The baseline results in reports 01–16 are preserved as recorded and have not been rewritten; this file records what changed afterwards.
 
@@ -69,3 +69,24 @@ New tests: H3, H4 and H5 (opt-out durability).
 - **Own use:** GO, unchanged. The secret-backup warning is now less critical, because opt-outs and links survive secret rotation.
 - **Team members:** GO. MFA is recommended before adding many users.
 - **SaaS / white-label:** still NO-GO (reports 07, 08, 10, and QA-016).
+
+## Phase 3 (P3 defects)
+
+The owner authorised the P3 items.
+
+| ID | Sev | Status | Fix | Verified by |
+|---|---|---|---|---|
+| QA-018 | P3 | **Fixed** | `node-cron` upgraded 3.0.3 → 4.6.0, which has no dependencies, so the vulnerable `uuid` is gone. The scheduler API calls used (`validate`, `schedule` with timezone, `stop`) were checked by hand: a job fired every second and stopped cleanly | `evidence/npm-audit-after-fix.txt` (0 vulnerabilities), full test suite |
+| QA-019 | P3 | **Fixed** | Sign-in and public-form limits are stored in the database, so they survive restarts and are shared by every process using it. New per-account lockout: after 10 failed sign-ins in 15 minutes from any mix of addresses, that account is locked for 15 minutes. The lockout applies to unknown emails as well, so it reveals nothing about which accounts exist. Accounts are stored as keyed hashes, not addresses. A successful sign-in or an admin password reset clears it. The per-user API limit (600/min) stays in memory on purpose, to avoid a database write on every request | S13, S14 (written first as `todo`; baseline failures in `evidence/qa-019-baseline.txt`), S8 |
+| QA-021 | P3 | **Fixed** | The Google Places price is a setting (Settings › Automation, "Google Places cost per request"). It defaults to the $0.035 list price and is validated (0–1 USD). The logged cost note shows the price used and says it is an estimate. Browser-checked: the field renders, saves and has no accessibility violations | C9 (new) |
+
+Also fixed during the browser check: the "Saved" toast sat outside any landmark and was not announced to screen readers. It is now a polite live `status` region. The earlier accessibility scan missed it because the toast only appears after an action.
+
+**Honest notes:**
+- The C9 test was written alongside the fix, not before it, so it has no recorded failing baseline. The hard-coded constant is still visible in the git history.
+- The lockout can be used to lock someone out for 15 minutes by guessing wrong on purpose, which is the usual trade-off of account lockout. An admin can lift it by resetting the password.
+- The price setting is still an estimate. It is not reconciled with Google billing, and free monthly usage is not modelled.
+
+### Still open after Phase 3
+- **QA-016:** scale. P1 only for a multi-customer launch.
+- **MFA:** not implemented.

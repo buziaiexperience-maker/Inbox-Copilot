@@ -436,3 +436,35 @@ test('H5: unsubscribe links sent by earlier versions still verify; forged tokens
   assert.equal(verifyUnsubToken(42, 7, 'x'.repeat(24)), false);
   assert.equal(verifyUnsubToken(42, 8, unsubToken(42, 7)), false);
 });
+
+test('S13: repeated failed sign-ins lock that account for a while, even from many addresses (QA-019)', async () => {
+  insert('users', { email: 'lockme@qa.test', name: 'lock', role: 'rep', pw_hash: hashPassword('lockme-pass-123456') });
+  const post = (email, password, ip) => fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify({ email, password }) });
+  for (let i = 0; i < 10; i++) await post('lockme@qa.test', 'wrong', `198.51.100.${i + 1}`);
+  const locked = await post('lockme@qa.test', 'lockme-pass-123456', '198.51.100.200');
+  assert.equal(locked.status, 429, 'correct password accepted after 10 failures from spread-out addresses');
+  // The lockout is per account: another user signing in from one of those addresses is unaffected.
+  const other = await post('manager@qa.test', 'manager-pass-123456', '198.51.100.3');
+  assert.equal(other.status, 200);
+});
+
+test('S14: sign-in limits are shared between app instances and survive a restart (QA-019)', async () => {
+  const post = (b, i) => fetch(`${b}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.77' }, body: JSON.stringify({ email: `nobody${i}@qa.test`, password: 'nope' }) });
+  for (let i = 0; i < 10; i++) await post(base, i);
+  const second = createApp().listen(0);
+  try {
+    const r = await post(`http://127.0.0.1:${second.address().port}`, 99);
+    assert.equal(r.status, 429, 'a second instance (or a restarted one) starts with a fresh limit');
+  } finally { second.close(); }
+});
+
+test('C9: the Google Places price used for cost tracking comes from Settings, not a hard-coded constant (QA-021)', async () => {
+  const cookie = await login('admin@qa.test', 'admin-pass-123456');
+  assert.equal(gplaces.costPerRequest(), 0.035, 'default is the documented list price');
+  assert.equal((await api(cookie, '/api/settings/automation', 'PUT', { googleCostPerRequest: 0.021 })).status, 200);
+  assert.equal(gplaces.costPerRequest(), 0.021);
+  assert.equal((await api(cookie, '/api/settings/automation', 'PUT', { googleCostPerRequest: -1 })).status, 400);
+  assert.equal((await api(cookie, '/api/settings/automation', 'PUT', { googleCostPerRequest: 'lots' })).status, 400);
+  assert.equal(gplaces.costPerRequest(), 0.021, 'invalid values are rejected and do not overwrite the price');
+  await api(cookie, '/api/settings/automation', 'PUT', { googleCostPerRequest: 0.035 });
+});

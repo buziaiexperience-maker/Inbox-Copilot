@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { ROOT, config, aiAvailable } from './config.js';
 import { all, one, insert, update, run, J, now, getSettings, saveSetting, DEFAULT_SETTINGS } from './db.js';
-import { hashPassword, verifyPassword, signSession, verifySession, rateLimiter, decrypt, emailHash, isEmail } from './security.js';
+import { hashPassword, verifyPassword, signSession, verifySession, rateLimiter, persistentRateLimiter, hitCount, recordHit, clearHits, accountBucket, decrypt, emailHash, isEmail } from './security.js';
 import { INDUSTRIES, SIZE_BANDS, industryLabel } from './industries.js';
 import { SIGNAL_TYPES, CATEGORY_LABELS, recordSignal } from './signals.js';
 import { STAGES, moveStage, forecast, logActivity, applyEvent } from './pipeline.js';
@@ -70,7 +70,7 @@ export function createApp() {
   app.get('/api/public/info', (_q, r) => r.json({ demo: config.demo, demoLogin: config.demo && !config.adminPassword ? { email: config.adminEmail, password: 'demo' } : null }));
 
   // ---------- public: website widgets, landing pages, unsubscribe, webhooks ----------
-  const publicLimit = rateLimiter({ windowMs: 60e3, max: 20 });
+  const publicLimit = persistentRateLimiter({ name: 'public', windowMs: 60e3, max: 20 });
   const cors = (req, res, next) => {
     res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
     if (req.method === 'OPTIONS') return res.sendStatus(204);
@@ -131,14 +131,25 @@ export function createApp() {
   }));
 
   // ---------- auth ----------
-  const loginLimit = rateLimiter({ windowMs: 15 * 60e3, max: 10 });
+  // Two limits: per address (10 tries / 15 min) and per account (10 failures / 15 min from any
+  // address). The account limit applies to unknown emails too, so it reveals nothing.
+  const LOGIN_WINDOW = 15 * 60e3, ACCOUNT_MAX_FAILURES = 10;
+  const loginLimit = persistentRateLimiter({ name: 'login-ip', windowMs: LOGIN_WINDOW, max: 10 });
   app.post('/api/auth/login', loginLimit, (req, res) => {
     const { email, password } = req.body || {};
+    const acct = accountBucket(String(email || ''));
+    if (hitCount(acct, LOGIN_WINDOW) >= ACCOUNT_MAX_FAILURES) {
+      insert('audit_log', { action: 'auth.login_locked', detail: { email: String(email || '').slice(0, 100) }, ip: req.ip });
+      res.set('Retry-After', Math.ceil(LOGIN_WINDOW / 1000));
+      return res.status(429).json({ error: 'Too many failed sign-ins for this account. Try again in 15 minutes.' });
+    }
     const u = one('SELECT * FROM users WHERE email = ?', String(email || '').toLowerCase().trim());
     if (!u || u.disabled_at || !verifyPassword(String(password || ''), u.pw_hash)) {
+      recordHit(acct);
       insert('audit_log', { action: 'auth.login_failed', detail: { email: String(email || '').slice(0, 100) }, ip: req.ip });
       return res.status(401).json({ error: 'Wrong email or password' });
     }
+    clearHits(acct);
     const secure = req.secure ? '; Secure' : '';
     res.set('Set-Cookie', `sab=${signSession({ uid: u.id, sv: u.session_version || 0 })}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}`);
     insert('audit_log', { user_id: u.id, action: 'auth.login', ip: req.ip });
@@ -417,6 +428,11 @@ export function createApp() {
       const sum = Object.values(w).reduce((a, b) => a + Number(b), 0);
       if (Math.round(sum) !== 100) throw new Error(`Scoring weights must add up to 100 (now ${sum})`);
     }
+    if (g === 'automation' && req.body.googleCostPerRequest !== undefined) {
+      const v = Number(req.body.googleCostPerRequest);
+      if (!Number.isFinite(v) || v < 0 || v > 1) throw new Error('Google cost per request must be between 0 and 1 (USD)');
+      req.body.googleCostPerRequest = v;
+    }
     const next = { ...getSettings()[g], ...req.body };
     if (g === 'deliverability') {
       // Pause state and check results are system-managed; use the pause/resume endpoints.
@@ -538,6 +554,7 @@ export function createApp() {
     const pw = String(req.body?.password || '');
     if (pw.length < 10) throw new Error('Password must be at least 10 characters');
     if (!run('UPDATE users SET pw_hash = ?, session_version = session_version + 1 WHERE id = ?', hashPassword(pw), req.params.id).changes) throw new Error('User not found');
+    clearHits(accountBucket(one('SELECT email FROM users WHERE id = ?', req.params.id).email)); // an admin reset also lifts a sign-in lockout
     res.json({ ok: true });
   }));
   app.post('/api/me/password', h((req, res) => {

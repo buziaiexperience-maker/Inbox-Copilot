@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS users (
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- Server-only secrets generated on first start (never returned by any API).
+-- Rate-limit hits kept in the database so limits survive restarts and are shared by every process on it.
+CREATE TABLE IF NOT EXISTS rate_hits (bucket TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS ix_rate_hits ON rate_hits(bucket, at);
 CREATE TABLE IF NOT EXISTS secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
 CREATE TABLE IF NOT EXISTS icps (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, product TEXT, description TEXT,
@@ -211,7 +214,9 @@ export const DEFAULT_SETTINGS = {
   automation: {
     dailyDiscoveryTarget: 50, weeklyDiscoveryTarget: 250, minQualityScore: 30, refreshDays: 30,
     discoveryCron: '7 6 * * *', sequenceCron: '*/30 * * * *', stalledCron: '13 8 * * *',
-    providers: ['demo', 'osm', 'google_places']
+    providers: ['demo', 'osm', 'google_places'],
+    // Estimated USD per Google Places search request, used for cost tracking. Set it from your Google Cloud billing.
+    googleCostPerRequest: 0.035
   },
   outreach: {
     requireApproval: true, approverRoles: ['admin', 'manager'], maxTouchesPer30Days: 3, minDaysBetweenTouches: 4,
