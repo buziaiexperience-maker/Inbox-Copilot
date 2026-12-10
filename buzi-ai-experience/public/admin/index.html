@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buzi AI Experience · Control Center</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <form id="loginForm" class="panel">
+      <h1>Buzi AI Experience</h1>
+      <p class="muted">Control Center</p>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <p id="loginError" class="error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="shell" hidden>
+    <header class="top">
+      <div class="brand"><span class="logo" aria-hidden="true">🤖</span><b>Buzi AI Experience</b><span class="muted">Control Center</span></div>
+      <div class="topright">
+        <span id="modeBadge" class="badge"></span>
+        <span id="killBadge" class="badge danger" hidden>PUBLISHING STOPPED</span>
+        <span id="pauseBadge" class="badge warn" hidden>PRODUCTION PAUSED</span>
+        <span id="who" class="muted"></span>
+        <button id="logout" type="button">Sign out</button>
+      </div>
+    </header>
+    <nav class="side" aria-label="Sections">
+      <a href="#overview">Overview</a>
+      <a href="#calendar">Calendar</a>
+      <a href="#episodes">Episodes</a>
+      <a href="#backlog">Topic backlog</a>
+      <a href="#agents">Agents</a>
+      <a href="#costs">Costs</a>
+      <a href="#logs">Logs &amp; failures</a>
+      <a href="#assets">Assets</a>
+      <a href="#accounts">Accounts</a>
+      <a href="#settings">Settings</a>
+      <a href="/studio/">Script studio ↗</a>
+    </nav>
+    <main id="view" class="view" tabindex="-1"></main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

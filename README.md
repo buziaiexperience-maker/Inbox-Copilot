@@ -2,7 +2,7 @@
 
 > **New in this repo:** [SkipAlphaBuzi](skipalphabuzi/) — an AI-powered hyperlocal lead generation and sales intelligence platform (separate app in `skipalphabuzi/`).
 >
-> **Also new:** [Funny AI Teaching AI](funny-ai-teaching-ai/) — writes comedy explainer scripts for faceless YouTube videos, where one AI teaches another (separate app in `funny-ai-teaching-ai/`).
+> **Also new:** [Buzi AI Experience](buzi-ai-experience/) — a content factory that makes short AI-explainer videos for YouTube and Instagram (separate app in `buzi-ai-experience/`).
 
 **An AI assistant for busy inboxes. It reads every inbound email, sorts it, drafts a reply using your own pricing and policies, and waits for you to approve.**
 
