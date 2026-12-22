@@ -70,6 +70,7 @@ Docker: `docker build -t skipalphabuzi . && docker run -p 4000:4000 -v sab:/data
 - [Speed to lead](docs/SPEED-TO-LEAD.md)
 - [Deliverability & data quality](docs/DELIVERABILITY.md)
 - [Closed-loop revenue](docs/REVENUE.md)
+- [Claude connector (MCP): use SkipAlphaBuzi from Claude](docs/CLAUDE-CONNECTOR.md)
 
 ## API overview
 

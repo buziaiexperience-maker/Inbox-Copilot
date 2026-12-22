@@ -18,7 +18,7 @@ import { insights } from './learning.js';
 import { checkSlas } from './sla.js';
 import { attribution, calibration, lostReasons, stageFlow, DIMENSIONS } from './revenue.js';
 
-const NEED_GROUPS = {
+export const NEED_GROUPS = {
   outdated_website: ['website_outdated', 'website_not_mobile', 'website_no_https', 'outdated_tech', 'website_slow', 'website_missing'],
   ai_automation: ['hiring', 'operational_challenge', 'no_online_booking', 'expansion', 'new_location'],
   recently_opened: ['new_registration', 'new_location']

@@ -226,11 +226,13 @@ test('G1: Google Places search covers the requested 50-mile radius', async () =>
 });
 
 // ---------------- Security ----------------
-test('S1: every mutating API route rejects a viewer, except the assistant, marking notifications read and changing their own password', async () => {
+// Exceptions are self-service routes on the viewer's own account. Connector tokens act with the viewer's
+// own (read-only) role; MCP1-MCP3 below prove a viewer's token cannot reach any write tool.
+test('S1: every mutating API route rejects a viewer, except the assistant, marking notifications read, their own password and their own connector tokens', async () => {
   const cookie = await login('viewer@qa.test', 'viewer-pass-123456');
   const src = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
   const routes = [...src.matchAll(/app\.(post|put|patch|delete)\('(\/api\/[^']+)'/g)].map(([, m, p]) => [m.toUpperCase(), p])
-    .filter(([, p]) => !/^\/api\/(public|auth)\//.test(p) && !['/api/assistant', '/api/notifications/read', '/api/me/password'].includes(p));
+    .filter(([, p]) => !/^\/api\/(public|auth)\//.test(p) && !['/api/assistant', '/api/notifications/read', '/api/me/password', '/api/me/tokens', '/api/me/tokens/:id'].includes(p));
   assert.ok(routes.length > 40);
   for (const [m, p] of routes) {
     const res = await api(cookie, p.replace(':id', '1').replace(':name', 'scout').replace(':group', 'company'), m, {});

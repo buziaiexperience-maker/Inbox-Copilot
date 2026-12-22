@@ -168,6 +168,11 @@ function a11yPass(root) {
   });
   $$('th', root).forEach((th) => { if (!th.textContent.trim() && !th.querySelector('.sr-only')) th.innerHTML += '<span class="sr-only">Actions</span>'; });
 }
+// Views often re-render themselves (after a save, a filter change, the drawer opening), so re-apply the
+// pass whenever content is added, once per frame. It is idempotent, so its own edits settle immediately.
+let a11yQueued = false;
+new MutationObserver(() => { if (a11yQueued) return; a11yQueued = true; requestAnimationFrame(() => { a11yQueued = false; a11yPass(document); }); })
+  .observe(document.body, { childList: true, subtree: true });
 
 async function route() {
   const r = (location.hash.replace(/^#\/?/, '').split('?')[0] || 'today');
@@ -960,7 +965,7 @@ VIEWS.agents = async (page) => {
 
 // ---------- settings ----------
 VIEWS.settings = async (page) => {
-  const [s, users, audit] = await Promise.all([api('/api/settings'), can('admin') ? api('/api/users') : [], can('admin') ? api('/api/audit') : []]);
+  const [s, users, audit, tokens] = await Promise.all([api('/api/settings'), can('admin') ? api('/api/users') : [], can('admin') ? api('/api/audit') : [], api('/api/me/tokens')]);
   const W = s.scoring.weights;
   const field = (g, k, label, type = 'text', extra = '') => `<label class="f">${label}<input type="${type}" data-g="${g}" data-k="${k}" value="${esc(Array.isArray(s[g][k]) ? s[g][k].join(', ') : s[g][k] ?? '')}" ${extra} ${can('admin') ? '' : 'disabled'}></label>`;
   const embed = `<div data-sab-form="consultation"></div>\n<div data-sab-chat></div>\n<script src="${location.origin}/embed.js" data-endpoint="${location.origin}"></script>`;
@@ -1021,11 +1026,21 @@ VIEWS.settings = async (page) => {
       <textarea id="ack-body" rows="5" style="margin-top:8px" ${can('admin') ? '' : 'disabled'} aria-label="Acknowledgement body">${esc(s.sla.autoAck.body)}</textarea>
       <div class="tiny muted">${s.sla.autoAck.approvedAt ? `Approved by ${esc(s.sla.autoAck.approvedByEmail || 'admin')} on ${day(s.sla.autoAck.approvedAt)}. Saving again re-approves.` : 'Not yet approved — saving as an admin approves the template.'}</div>
       ${can('admin') ? '<button class="btn primary" id="save-sla" style="margin-top:12px">Save speed-to-lead settings</button>' : ''}</div>
-    <div class="card span-6"><header><h2>Integrations</h2></header><table>${state.meta.integrations.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.use)}</div></td><td><span class="badge ${/connected|enabled|available/.test(i.status) ? 'ok' : 'neutral'}">${esc(i.status)}</span></td><td class="tiny muted">${esc(i.env)}</td></tr>`).join('')}</table></div>
+    <div class="card span-6"><header><h2>Integrations</h2></header><div class="tbl-wrap"><table>${state.meta.integrations.map((i) => `<tr><td><b>${esc(i.name)}</b><div class="tiny muted">${esc(i.use)}</div></td><td><span class="badge ${/connected|enabled|available/.test(i.status) ? 'ok' : 'neutral'}">${esc(i.status)}</span></td><td class="tiny muted">${esc(i.env)}</td></tr>`).join('')}</table></div></div>
     <div class="card span-6"><header><h2>Website embed (B12 or any site)</h2></header><p class="tiny muted">Paste into a B12 "Custom code / HTML" block. Forms post to this server; leads are enriched and routed automatically. Landing pages: <a href="/l/healthcare/27610" target="_blank">/l/healthcare/27610</a></p><textarea rows="4" readonly aria-label="Website embed code">${esc(embed)}</textarea>
       <h3 style="margin-top:12px">Import / export</h3><div class="row"><a class="btn sm" href="/api/export/leads.csv">Export leads CSV</a>${can('manager') ? '<label class="btn sm">Import CSV<input type="file" id="csvf" accept=".csv" hidden></label>' : ''}</div><p class="tiny muted">CSV columns: name, address, city, state, zip, phone, website, email, industry, naics, lat, lng. Only import data you're licensed to use.</p></div>
     <div class="card span-6"><header><h2>Your account</h2></header><p class="tiny muted">Signed in as ${esc(state.me.email)} (${esc(state.me.role)}). Changing your password signs you out on every other device.</p>
       <button class="btn sm" id="mypw">Change my password</button></div>
+    <div class="card span-6"><header><h2>Claude connector</h2></header>
+      <p class="tiny muted" style="margin-top:0">Use SkipAlphaBuzi from Claude: search and open leads, see your day, add businesses you found (with their source), add notes and draft outreach. Claude acts as you, with your role (${esc(state.me.role)}${can('rep') ? '' : ': read-only'}). It can never send email: drafts wait for approval here.</p>
+      <ol class="tiny" style="padding-left:18px;margin:6px 0">
+        <li>Create a token below and copy it (it's shown once).</li>
+        <li>In Claude, open <b>Settings › Connectors › Add custom connector</b>.</li>
+        <li>Server URL: <code>${esc(location.origin)}/mcp</code></li>
+        <li>Authentication: request header <code>Authorization</code> with value <code>Bearer</code> followed by a space and your token.</li>
+      </ol>
+      ${tokens.length ? `<div class="tbl-wrap"><table><tr><th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr>${tokens.map((t) => `<tr><td>${esc(t.name)}</td><td class="tiny"><code>${esc(t.prefix)}…</code></td><td class="tiny muted">${day(t.created_at)}</td><td class="tiny muted">${t.last_used_at ? ago(t.last_used_at) : 'never'}</td><td><button class="btn sm danger" data-tokrevoke="${t.id}" data-name="${esc(t.name)}">Revoke</button></td></tr>`).join('')}</table></div>` : '<p class="tiny muted">No tokens yet.</p>'}
+      <button class="btn sm primary" id="tokcreate" style="margin-top:8px">Create token</button></div>
     ${can('admin') ? `<div class="card span-6"><header><h2>Users & roles</h2></header><div class="tbl-wrap"><table>${users.map((u) => `<tr class="${u.disabled_at ? 'muted' : ''}"><td>${esc(u.email)}${u.disabled_at ? ' <span class="badge">disabled</span>' : ''}</td><td>${esc(u.role)}</td><td class="tiny muted">${day(u.created_at)}</td>
         <td class="tiny">${u.id === state.me.id ? '<span class="muted">you</span>' : `${u.disabled_at ? `<button class="btn sm" data-uenable="${u.id}">Enable</button>` : `<button class="btn sm danger" data-udisable="${u.id}" data-email="${esc(u.email)}">Disable</button>`} <button class="btn sm" data-upw="${u.id}" data-email="${esc(u.email)}">Reset password</button>`}</td></tr>`).join('')}</table></div>
       <form id="uf" class="form-grid" style="margin-top:10px"><input type="email" name="email" placeholder="email" required><input type="text" name="name" placeholder="name"><select name="role" aria-label="Role"><option>rep</option><option>manager</option><option>viewer</option><option>admin</option></select><input type="password" name="password" placeholder="password (10+ chars)" required minlength="10"><button class="btn sm primary">Add user</button></form></div>
@@ -1066,6 +1081,26 @@ VIEWS.settings = async (page) => {
     toast('Speed-to-lead settings saved'); VIEWS.settings(page);
   });
   const sw = $('#savew'); if (sw) sw.onclick = guard(async () => { const weights = Object.fromEntries($$('[data-w]', page).map((r) => [r.dataset.w, Number(r.value)])); await api('/api/settings/scoring', { method: 'PUT', body: { weights } }); toast('Weights saved; all leads re-scored'); });
+  $('#tokcreate').onclick = guard(async () => {
+    const v = await formDialog({ title: 'Create a Claude connector token', intro: 'Name it after where you will use it, for example "Claude on my laptop".', fields: [{ name: 'name', label: 'Name', value: 'Claude', required: true }], ok: 'Create token' });
+    if (!v) return;
+    const t = await post('/api/me/tokens', { name: v.name });
+    const d = document.createElement('dialog'); d.className = 'dlg';
+    d.innerHTML = `<form method="dialog" class="stack"><h2>Copy your token now</h2>
+      <p class="tiny muted" style="margin:0">It won't be shown again. Anyone with it can use SkipAlphaBuzi as you, so keep it private. You can revoke it at any time.</p>
+      <label class="f">Token<input type="text" readonly id="toktext" value="${esc(t.token)}"></label>
+      <label class="f">Server URL<input type="text" readonly value="${esc(location.origin)}/mcp"></label>
+      <p class="tiny" style="margin:0">In Claude, add the request header <code>Authorization</code> with the value <code>Bearer ${esc(t.token.slice(0, 14))}…</code> (the word Bearer, a space, then the token).</p>
+      <div class="row"><button class="btn primary" type="button" id="tokcopy">Copy token</button><button class="btn" value="done">Done</button></div></form>`;
+    document.body.appendChild(d);
+    d.querySelector('#tokcopy').onclick = async () => { try { await navigator.clipboard.writeText(t.token); toast('Token copied'); } catch { d.querySelector('#toktext').select(); toast('Select the token and copy it'); } };
+    d.addEventListener('close', () => { d.remove(); VIEWS.settings(page); });
+    d.showModal(); d.querySelector('#toktext').select();
+  });
+  $$('[data-tokrevoke]', page).forEach((b) => (b.onclick = guard(async () => {
+    if (!(await confirmDialog(`Revoke "${b.dataset.name}"?`, 'Claude stops working with this token immediately.', 'Revoke', true))) return;
+    await api(`/api/me/tokens/${b.dataset.tokrevoke}`, { method: 'DELETE' }); toast('Token revoked'); VIEWS.settings(page);
+  })));
   $('#mypw').onclick = guard(async () => {
     const v = await formDialog({ title: 'Change my password', fields: [{ name: 'current', label: 'Current password', type: 'password', required: true }, { name: 'password', label: 'New password (10+ characters)', type: 'password', required: true }], ok: 'Change password' });
     if (!v) return;

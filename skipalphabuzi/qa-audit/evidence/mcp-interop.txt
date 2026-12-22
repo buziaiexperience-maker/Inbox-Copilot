@@ -1,0 +1,7 @@
+server: { name: 'skipalphabuzi', title: 'SkipAlphaBuzi', version: '0.2.0' } protocol: 2025-11-25
+instructions present: true
+tools: search_leads, find_lead, get_lead, pipeline_summary, my_day, followups_needed, next_best_actions, pending_approvals, add_business, add_note, draft_outreach
+search_leads isError: false structured total: 30 first: Verdant Catering
+pipeline_summary includesDemoData: true totalLeads: 197
+invalid args -> isError: true Invalid arguments: input.lead_id must be a whole number
+ping ok

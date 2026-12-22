@@ -25,6 +25,7 @@ import { slaQueue, slaStats, markResponded, checkSlas, CHANNELS, BUCKETS } from 
 import { handleEmailEvent, verifySvix, sendingHealth, domainHealth, resumeSending, pauseSending, effectiveDailyCap, verifyContact, verifyStaleContacts, checkCircuit } from './deliverability.js';
 import { qualityReport, qualityScore, markClosed, reopenBusiness } from './dataquality.js';
 import { erasePerson } from './privacy.js';
+import { mcpRoutes, createToken, listTokens, revokeToken } from './mcp.js';
 import { setupStatus } from './golive.js';
 import { today } from './today.js';
 import { LOST_REASONS, DIMENSIONS, calibration, attribution, lostReasons, stageFlow, modelStatus, trainModel } from './revenue.js';
@@ -89,6 +90,9 @@ export function createApp() {
     const ok = unsubscribe(Number(req.params.lead), Number(req.params.contact), req.params.token);
     res.status(ok ? 200 : 400).type('html').send(page('Unsubscribe', ok ? '<h1>You’re unsubscribed</h1><p>You won’t receive further emails from us. Sorry for the bother.</p>' : '<h1>Link not valid</h1><p>Reply to the email with “unsubscribe” and we’ll remove you.</p>'));
   });
+
+  // ---------- Claude connector (remote MCP server, bearer personal access tokens) ----------
+  mcpRoutes(app);
 
   const apiKey = (req, res, next) => (config.ingestApiKey && req.get('x-api-key') && crypto.timingSafeEqual(Buffer.from(crypto.createHash('sha256').update(req.get('x-api-key')).digest()), Buffer.from(crypto.createHash('sha256').update(config.ingestApiKey).digest())) ? next() : res.status(401).json({ error: 'Invalid or missing x-api-key' }));
   // n8n / Clay / Zapier push: businesses and signals with sources.
@@ -557,6 +561,10 @@ export function createApp() {
     clearHits(accountBucket(one('SELECT email FROM users WHERE id = ?', req.params.id).email)); // an admin reset also lifts a sign-in lockout
     res.json({ ok: true });
   }));
+  // Personal access tokens for the Claude connector. Each user manages their own; the token acts with their role.
+  app.get('/api/me/tokens', (req, res) => res.json(listTokens(req.user.id)));
+  app.post('/api/me/tokens', h((req, res) => res.json(createToken(req.user.id, req.body?.name))));
+  app.delete('/api/me/tokens/:id', h((req, res) => { revokeToken(req.user.id, Number(req.params.id)); res.json({ ok: true }); }));
   app.post('/api/me/password', h((req, res) => {
     const { current, password } = req.body || {};
     const u = one('SELECT * FROM users WHERE id = ?', req.user.id);
